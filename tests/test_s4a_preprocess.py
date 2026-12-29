@@ -130,6 +130,34 @@ def test_camera_perspective_real():
     assert 18 <= page.staffspace <= 22 and page.requires_audiveris
     assert [s.lines for s in page.staves].count(5) == 8
     assert page.uvdoc_used == (page.curvature_px > 2.5)
+    # Normalized preview regions of the laptop photo. Check that light text
+    # survives, without accepting a filled-in highlight or a noisy background.
+    ink = page.binary_wolf == 0
+    h, w = ink.shape
+
+    def coverage(left, top, right, bottom):
+        return ink[round(h * top):round(h * bottom), round(w * left):round(w * right)].mean()
+
+    assert .15 < coverage(.425, 0, .573, .031) < .45         # title
+    assert .08 < coverage(.064, .144, .222, .166) < .4      # instrument name
+    assert .06 < coverage(.061, .214, .222, .239) < .4
+    assert .06 < coverage(.059, .255, .222, .285) < .4
+    assert .15 < coverage(.227, .104, .32, .202) < .48     # clefs and key signature
+    assert .12 < coverage(.236, .105, .438, .282) < .35    # pink overlay
+    assert .12 < coverage(.511, .112, .932, .285) < .26    # bright side
+    assert coverage(.42, .526, .91, .543) < .003           # blank paper with moiré
+
+
+def test_sauvola_is_independent_of_distant_contrast():
+    gray = np.full((160, 480), 210, np.uint8)
+    gray[55:58, 15:170] = 155
+    before = cv.sauvola_threshold(gray, 20)
+    assert (before[55:58, 15:170] == 0).all()
+    assert (before[:40] == 255).all()
+    gray[:, 260:] = 255
+    gray[::2, 260:] = 0
+    after = cv.sauvola_threshold(gray, 20)
+    np.testing.assert_array_equal(before[:, :200], after[:, :200])
 
 
 def test_curved_variant_runs_real_cpu_model(monkeypatch, tmp_path):

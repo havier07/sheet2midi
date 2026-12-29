@@ -2,7 +2,14 @@
 
 **Đạt gate S4A local ngày 29/12/2026** trên Windows, Python 3.11.9, Node.js 26.14.0 và ONNX Runtime CPU. Đã chạy cả 5 tệp trong `tmp_samples/` và giữ nguyên bản gốc.
 
-## Kết quả xác minh S4A
+## S4A · Khôi phục nét ở mép tối của ảnh chụp laptop
+
+- Đã chạy lại `PDFhavePinkHighLight_chupNghieng_tuManHinhLaptop.jpg`. Ảnh trước sửa ở `tmp_out/s4a/contrast-check/before.png`, ảnh mới ở `tmp_out/s4a/photo/binary_wolf.png`. Cả hai cùng kích thước 2.113 × 2.947 px. Giữ nguyên phép nắn và cắt, nhận đủ 16 khuông với khoảng dòng 20 px.
+- Nhánh camera chia ảnh cho nền ước lượng bằng phép đóng hình thái và làm mượt Gaussian. Kết hợp kết quả Ntirogiannis với CLAHE `clipLimit=2.0`, giảm mức tăng tương phản ở vùng sáng và vùng có vân màn hình. Ảnh nhị phân dùng Sauvola `R=128`, `k=0.18`, cửa sổ lẻ xấp xỉ 2,5 lần khoảng dòng, tương ứng 51 px trên mẫu. Giữ tên `binary_wolf.png` để tương thích. `layout.json` ghi thuật toán thực tế.
+- Đã kiểm tra trực quan và đo tỷ lệ điểm đen trên cùng vùng ảnh. Tiêu đề tăng từ 7,66% lên 27,64%, vùng khóa và hóa biểu đầu tiên từ 0,27% lên 31,69%, vùng highlight từ 3,06% lên 21,92%. Trong 75% bên phải, 99,20% điểm đen cũ vẫn đen. Chữ nhỏ ở góc trên trái còn hơi nhòe theo ảnh nguồn. Đây là phép đo ảnh, chưa đánh giá độ chính xác OCR hoặc OMR.
+- Đã thêm kiểm thử cho từng vùng của ảnh thật và tính độc lập của ngưỡng khi thay đổi độ tương phản ở xa. `.venv/Scripts/pytest.exe tests/test_s4a_preprocess.py` qua **30/30** trong 24,31 giây. `.venv/Scripts/pytest.exe -q --tb=short` qua **261/261** trong 72,42 giây, còn một cảnh báo Starlette về httpx. CLI g06 xuất 7 sự kiện, PPQN 960, sai lệch 0 ms. `npm.cmd run build` trong frontend qua với 2.276 module, Vite mất 12,98 giây.
+
+## Kết quả xác minh S4A ban đầu
 
 | Lệnh | Kết quả |
 | --- | --- |

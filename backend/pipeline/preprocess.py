@@ -68,6 +68,7 @@ class RestoredPage:
         Image.fromarray(self.gray_clean).save(root / "preview.png")
         Image.fromarray(self.binary_wolf).save(root / "binary_wolf.png")
         metadata = {"staffspace": self.staffspace, "staves": [asdict(s) for s in self.staves],
+                    "binarization": "sauvola",
                     "source_kind": self.source_kind, "inverted": self.inverted,
                     "perspective_corrected": self.perspective_corrected,
                     "curvature_px": self.curvature_px, "uvdoc_used": self.uvdoc_used,
@@ -400,6 +401,32 @@ def flatten_background(gray):
     return cv2.divide(gray, np.maximum(background, 1.), scale=255, dtype=cv2.CV_8U)
 
 
+def _camera_contrast(source, flattened, staffspace):
+    """Recover faint ink using the illumination in the aligned camera image."""
+    # Estimate paper across several staff lines. A light prefilter keeps the
+    # closing from spreading isolated bright pixels and screen texture.
+    side = min(121, max(15, round(4 * staffspace))) | 1
+    smooth = cv2.GaussianBlur(source, (3, 3), .65)
+    paper = cv2.morphologyEx(smooth, cv2.MORPH_CLOSE, np.ones((side, side), np.uint8))
+    paper = cv2.GaussianBlur(paper, (side, side), 0)
+    divided = cv2.divide(smooth, np.maximum(paper, 1), scale=255)
+    # Keep fine edges from the Niblack-masked estimate as well.
+    base = cv2.addWeighted(divided, .85, flattened, .15, 0)
+    tile = 6 * staffspace
+    grid = tuple(max(1, round(n / tile)) for n in source.shape[::-1])
+    equalized = cv2.createCLAHE(clipLimit=2.0, tileGridSize=grid).apply(base)
+
+    # Fade the gain on well-lit paper and in textured areas. Otherwise CLAHE
+    # promotes the photographed screen's moiré to foreground in the binary.
+    detail = cv2.absdiff(smooth, cv2.GaussianBlur(smooth, (7, 7), 1.2))
+    texture = cv2.blur(detail.astype(np.float32), (side, side))
+    shadow = np.clip((170 - paper.astype(np.float32)) / 50, 0, 1)
+    gain = shadow * np.clip((6 - texture) / 4, 0, 1)
+    enhanced = base + gain * (equalized.astype(np.float32) - base)
+    enhanced += gain * (enhanced - cv2.GaussianBlur(enhanced, (9, 9), 1.8))
+    return np.clip(enhanced, 0, 255).astype(np.uint8)
+
+
 def _rotate(gray, angle):
     if abs(angle) < .025:
         return gray
@@ -460,11 +487,11 @@ def _groups(runs):
     return groups
 
 
-def _trim_partial(gray):
+def _complete_staff_rows(gray) -> slice:
     runs = _line_runs(gray)
     groups = _groups(runs)
     if not groups:
-        return gray
+        return slice(None)
     spacing = np.median([(runs[i + 4][0] - runs[i][0]) / 4 for i in groups])
     top, bottom = 0, len(gray)
     for end, candidates in ((False, runs[:groups[0]]), (True, runs[groups[-1] + 5:])):
@@ -481,7 +508,7 @@ def _trim_partial(gray):
             bottom = len(gray) - int(last + spacing * .5)
         else:
             top = int(last + spacing * .5)
-    return gray[top:bottom]
+    return slice(top, bottom)
 
 
 def _vertical_rle(gray, runs, groups):
@@ -533,9 +560,11 @@ def _layout(gray):
     return tuple(staves), spacing
 
 
-def wolf_threshold(gray):
-    mean, std = _moments(gray, 41)
-    limit = mean - .5 * (1 - std / max(float(std.max()), 1.)) * (mean - int(gray.min()))
+def sauvola_threshold(gray, staffspace: float | None = None):
+    """Local Gray8 threshold. One-line scores use the target spacing of 20 px."""
+    window = max(3, round(2.5 * (staffspace or 20))) | 1
+    mean, std = _moments(gray, window)
+    limit = mean * (1 + .18 * (std / 128 - 1))
     return np.where(gray < limit, np.uint8(0), np.uint8(255))
 
 
@@ -550,7 +579,7 @@ def _restore(rgb, kind, sharpness, points, model):
     if inverted:
         gray = 255 - gray
     if points is None:
-        gray = _trim_partial(gray)
+        gray = gray[_complete_staff_rows(gray)]
     else:
         gray = _warp(gray, points)
     perspective = points is not None
@@ -559,22 +588,27 @@ def _restore(rgb, kind, sharpness, points, model):
         corrected = _correct_convergence(gray)
         perspective |= corrected is not gray
         gray, bend, method = _dewarp(corrected, model)
-    gray, angle = _deskew(flatten_background(gray))
+    flat, angle = _deskew(flatten_background(gray))
     # Skew and perspective can hide clipped lines in the first projection.
-    gray = _trim_partial(gray)
-    return _finish(gray, kind, sharpness, inverted, perspective, bend, method, angle)
+    rows = _complete_staff_rows(flat)
+    camera = _rotate(gray, angle)[rows] if kind == "camera" else None
+    return _finish(flat[rows], kind, sharpness, inverted, perspective, bend, method, angle,
+                   camera_source=camera)
 
 
 def _finish(gray, kind, sharpness, inverted, perspective, bend, method, angle,
-            text_boxes=(), ocr_crops=()):
+            text_boxes=(), ocr_crops=(), *, camera_source=None):
     staves, space = _layout(gray)
+    if camera_source is not None:
+        gray = _camera_contrast(camera_source, gray, space or 20)
     if space is not None:
         scale = 20 / space
         h, w = gray.shape
         _check_size(round(w * scale), round(h * scale))
         gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
         space *= gray.shape[0] / h
-    return RestoredPage(gray, wolf_threshold(gray), staves, space, kind, sharpness,
+    # Retain the binary_wolf field and filename for existing consumers.
+    return RestoredPage(gray, sauvola_threshold(gray, space), staves, space, kind, sharpness,
                         inverted, perspective, bend, method, angle, text_boxes, ocr_crops)
 
 
