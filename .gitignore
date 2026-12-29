@@ -18,3 +18,5 @@ tmp_samples/
 *.db-shm
 __pycache__/
 *.pyc
+
+frontend/public/soundfonts/*.sf2
