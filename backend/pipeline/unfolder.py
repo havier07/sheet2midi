@@ -99,7 +99,7 @@ class _Bar:
     events: list[ScoreEvent]
 
 
-def _read_part(part):
+def _read_part(part, *, include_silent=False):
     pid = part.get("id")
     divisions, meter = Q(1), Q(4)
     staff_types = {}
@@ -138,7 +138,8 @@ def _read_part(part):
                     last = start
                     cursor += length
                 extent = max(extent, start + length)
-                if node.find("cue") is not None or staff_types.get(staff) in {"cue", "ossia"}:
+                if not include_silent and (node.find("cue") is not None
+                                           or staff_types.get(staff) in {"cue", "ossia"}):
                     continue
             elif kind in {"direction", "sound", "harmony"}:
                 offset = node.findtext("sound/offset", node.findtext("offset", "0"))

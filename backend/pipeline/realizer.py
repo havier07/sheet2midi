@@ -129,6 +129,9 @@ class Performance:
     program_changes: list[ProgramChange] = field(default_factory=list)
     pitch_bends: list[PitchBend] = field(default_factory=list)
     meters: list[MeterChange] = field(default_factory=list)
+    caesura_positions: tuple[Q, ...] = ()
+    caesura_gap_q: Q = ZERO
+    duration_q: Q = ZERO
 
 
 @dataclass
@@ -643,6 +646,9 @@ class ScoreRealizer:
             score = ScoreUnfolder().unfold(score)
         clock = PerformanceClock(score, self.config)
         result = Performance(clock.ppqn, clock.tempo_map, clock.gaps, score.warnings.copy())
+        result.caesura_positions = tuple(clock.positions)
+        result.caesura_gap_q = clock.gap_q
+        result.duration_q = score.duration_q
         attacks, channels, controls, overflow = _collect(score, self.config, result)
         expressive = self.config.mode == "expressive"
         if expressive:

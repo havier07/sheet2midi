@@ -1,4 +1,33 @@
-# Sheet2Midi · S1B
+# Sheet2Midi · S1C
+
+**Đạt gate S1C ngày 29/12/2026** trên Windows, Python 3.11.9 trong `.venv`, Verovio 6.5.0 và Node.js 26.14.0. Phạm vi theo yêu cầu lần này gồm cầu nối MEI, bộ ghi và đọc SMF 1, compiler, CLI, 10 mẫu chuẩn và kiểm thử thuộc tính. [PLAN.md](PLAN.md) vẫn dùng cách chia giai đoạn ban đầu.
+
+## Kết quả xác minh S1C
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `.\.venv\Scripts\pytest.exe tests/test_s1c_compiler_golden.py tests/test_properties.py --tb=short` | 35/35 qua trong 9,92 giây, gồm 10 mẫu chuẩn, 6 ca tích hợp bổ sung và 19 ca thuộc tính hoặc nhị phân |
+| `.\.venv\Scripts\pytest.exe --tb=short` | 223/223 qua trong 23,84 giây, gồm 188 ca cũ. Không bỏ qua ca nào |
+| Kiểm tra độc lập 10 mẫu đã xuất | 78/78 nốt và dấu lặng khớp song ánh. Đã đọc lại 80 cặp Note-On/Off của bản expressive, 6 dòng lời, 10 bản strict và 29 stem. Sai lệch lớn nhất giữa MIDI và JSON sau khi lưu là khoảng 1,67 × 10⁻¹³ ms, dưới 0,5 ms |
+| Kiểm định tài liệu | 10/10 MEI qua [Relax NG MEI 5.1](https://music-encoding.org/schema/5.1/mei-all.rng), 10/10 MusicXML trong MXL qua XSD 4.0 cục bộ |
+| Chạy CLI trên `g01`, `g04`, `g06` | Đủ 6 nhóm đầu ra, tương ứng 5, 3, 7 sự kiện và 1, 1, 3 stem. Cả ba có sai lệch 0 ms. Kết quả CLI giống từng byte với lần biên dịch lại bằng Python |
+| `python -m pip check`, `python scripts/check_env.py`, `npm.cmd run build` trong frontend | Không xung đột phụ thuộc, `APP_MODE=local`, TypeScript strict và Vite 6.4.6 thành công với 28 module |
+
+## Chạy S1C
+
+```powershell
+.\.venv\Scripts\python.exe tests/golden/generate_golden.py
+.\.venv\Scripts\python.exe -m backend.pipeline.cli tests/golden/g01.musicxml --out ./tmp_out/g01
+.\.venv\Scripts\python.exe -m backend.pipeline.cli tests/golden/g04.musicxml --out ./tmp_out/g04
+.\.venv\Scripts\python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out ./tmp_out/g06
+```
+
+- `DeterministicMidiCompiler().compile(source, out_dir)` nhận đường dẫn, bytes hoặc chuỗi XML. Mỗi thư mục kết quả có `output.mid`, `output_strict.mid`, `stems/track_NNN.mid`, `output.mei`, `clean.mxl` và `sync_map.json` v2.1. Stem giữ Track 0 của bản expressive cùng một track phát. Đầu ra tách theo part và cổng MIDI, với track riêng cho phần đệm hợp âm.
+- `sync_map.json` đồng bộ với `output.mid`. `events` là các nốt MIDI thực phát, `notes` giữ thông tin cấu trúc để tô sáng, `lyrics` giữ lời đã chọn theo lượt. Nhiều nốt đồng âm cùng kênh có thể dùng chung một lần phát. Bảng ID bao gồm cả dấu lặng, nốt nối, các âm tiết và trang. Thời gian dùng `Fraction` đến khi chuyển mili giây sang số JSON.
+- Verovio 6.5.0 cục bộ xuất MEI 6.0-dev. Cầu nối dùng bản sao MusicXML bỏ ID nguồn, chuẩn hóa divisions và tên bè, khớp 10 trường độc lập rồi kiểm tra trang và chiều rộng SVG trên MEI 5.1 đã chuẩn hóa. Đã thử hai luồng và bản 496 nốt trên hai trang. File Relax NG trong `tmp_out/mei-5.1.rng` chỉ dùng để kiểm định bổ sung trong phiên này. Compiler và pytest chạy cục bộ, không tải schema.
+- Với `g07`, Verovio cảnh báo thiếu glyph và xử lý RTL theo chiều trái sang phải khi dựng SVG. Chuỗi tiếng Việt, CJK và RTL vẫn nguyên vẹn trong MIDI UTF-8 NFC và MEI. Chưa kiểm tra trình bày trên trình phát web hay phát thử trong DAW bên ngoài.
+
+## Mốc S1B
 
 **Đạt gate S1B ngày 29/12/2026** trên Windows, Python 3.11.9 trong `.venv` và Node.js 26.14.0. Phạm vi S1B theo yêu cầu lần này gồm từ điển 12 ngôn ngữ, khai triển timeline và hiện thực hóa ký âm. [PLAN.md](PLAN.md) vẫn đặt cầu nối MEI ở S1B và chia hai phần xử lý nhạc sang S1C và S2A. Cầu nối MEI 10 trường và bộ ghi SMF chưa được triển khai ở bước này.
 
@@ -92,4 +121,4 @@ Partitura 1.9.1 gốc phụ thuộc trực tiếp vào mido và nạp mô-đun M
 
 - Cấu hình mặc định chạy local. Có thể sao chép `.env.example` thành `.env` để tùy chỉnh. Không sử dụng khóa rỗng cho các hàm ký.
 - Khi khởi động, một API cục bộ duy nhất đánh dấu job queued/running còn sót là failed, xóa liên kết cache của chúng để cho phép thử lại và dọn artifact quá TTL. Tệp SQLite nằm ngoài thư mục artifact.
-- Giao diện S0 hiển thị trạng thái API. Luồng nhập và chuẩn hóa S1A dùng trực tiếp trong Python. Cầu nối MEI, xuất MIDI, worker pool, SSE qua HTTP, OMR và cloud thuộc các bước sau. Chưa cài môi trường OMR. Chưa chạy thử nhánh Linux hay Python 3.12.
+- Giao diện S0 hiển thị trạng thái API. Luồng nhập, chuẩn hóa và biên dịch đến S1C dùng được trong Python và qua CLI. Worker pool, SSE qua HTTP, trình phát web, OMR và cloud thuộc các bước sau. Chưa cài môi trường OMR. Chưa chạy thử nhánh Linux hay Python 3.12.

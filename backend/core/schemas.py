@@ -98,6 +98,10 @@ class VisualSegment(Model):
     measure_seq_idx: NonNegativeInt
     onset_fraction: ScoreTime
     duration_fraction: ScoreTime
+    start_tick: NonNegativeInt | None = None
+    end_tick: NonNegativeInt | None = None
+    start_ms: float | None = Field(default=None, ge=0)
+    end_ms: float | None = Field(default=None, ge=0)
 
 
 class SyncNote(VisualSegment):
@@ -130,6 +134,39 @@ class TempoChange(Model):
     us_per_qn: int = Field(ge=60_000, le=16_777_215)
 
 
+class SyncInterval(Model):
+    start_tick: NonNegativeInt
+    end_tick: NonNegativeInt
+    start_ms: float = Field(ge=0)
+    end_ms: float = Field(ge=0)
+
+
+class SyncEvent(SyncInterval):
+    part_id: Text
+    port: int = Field(ge=0, le=127)
+    channel: int = Field(ge=0, le=15)
+    channel_abs: NonNegativeInt
+    pitch: int = Field(ge=0, le=127)
+    velocity: int = Field(ge=1, le=127)
+    program: int = Field(ge=0, le=127)
+    musicxml_note_id: Text | None
+    mei_xml_id: Text | None
+    repeat_pass: PositiveInt
+    is_harmony: bool
+    tied_visual_segments: list[VisualSegment] = Field(default_factory=list)
+
+
+class SyncLyric(SyncInterval):
+    event_idx: NonNegativeInt
+    lyric_id: Text
+    musicxml_note_id: Text
+    mei_xml_id: Text
+    mei_syl_id: Text
+    verse: NonNegativeInt
+    text: Text
+    line_role: Literal["primary", "romanization", "translation"]
+
+
 class SyncMapRoot(Model):
     version: Literal["2.1"] = "2.1"
     score_version: PositiveInt
@@ -137,3 +174,9 @@ class SyncMapRoot(Model):
     mei_id_to_page: dict[Text, PositiveInt]
     tempo_map: list[TempoChange] = Field(default_factory=list)
     notes: list[SyncNote] = Field(default_factory=list)
+    events: list[SyncEvent] = Field(default_factory=list)
+    lyrics: list[SyncLyric] = Field(default_factory=list)
+    musicxml_to_mei: dict[Text, Text] = Field(default_factory=dict)
+    lyric_id_to_mei_syl_id: dict[Text, Text] = Field(default_factory=dict)
+    mei_syl_id_to_lyric_id: dict[Text, Text] = Field(default_factory=dict)
+    warnings: list[Text] = Field(default_factory=list)

@@ -4,6 +4,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction as Q
 from itertools import pairwise
+from math import lcm
 
 from backend.core.schemas import TempoChange
 from ._lexicon import DATA, words
@@ -144,17 +145,53 @@ class Gap:
     end_tick: int
 
 
-class PerformanceClock:
+def select_ppqn(values):
+    """Choose the supported tick grid before scheduling any channel events."""
+    grid = 1
+    for value in values:
+        if not isinstance(value, (int, Q)):
+            raise TypeError("Exact score times required")
+        grid = lcm(grid, value.denominator)
+        if 3360 % grid and 960 % grid:
+            return 3360
+    if grid % 7 == 0:
+        return 3360 if grid % 3 == 0 or grid % 5 == 0 or 1680 % grid else 1680
+    return 960 if 960 % grid == 0 else 3360
+
+
+class TempoIntegral:
+    """Cumulative integer microseconds times PPQN. Divide only at lookup."""
+
+    def __init__(self, ppqn, tempo_map):
+        if not 0 < ppqn < 32768 or not tempo_map or tempo_map[0].tick != 0:
+            raise ValueError("Missing initial tempo or invalid PPQN")
+        self.ppqn = ppqn
+        self.tempo_map = tempo_map
+        self._ticks = [t.tick for t in tempo_map]
+        self._elapsed = [0]
+        for left, right in pairwise(tempo_map):
+            if right.tick <= left.tick:
+                raise ValueError("Tempo ticks must increase")
+            self._elapsed.append(self._elapsed[-1] + left.us_per_qn * (right.tick - left.tick))
+
+    def ms(self, tick):
+        if tick < 0:
+            raise ValueError("Negative tick")
+        i = bisect_right(self._ticks, tick) - 1
+        elapsed = self._elapsed[i] + (tick - self._ticks[i]) * self.tempo_map[i].us_per_qn
+        return Q(elapsed, self.ppqn * 1000)
+
+    def tick_at_ms(self, ms):
+        elapsed = Q(ms) * self.ppqn * 1000
+        i = bisect_right(self._elapsed, elapsed) - 1
+        return self._ticks[i] + round((elapsed - self._elapsed[i]) / self.tempo_map[i].us_per_qn)
+
+
+class PerformanceClock(TempoIntegral):
     """Left and right sides of a caesura are distinct tick positions."""
 
     def __init__(self, score, config):
-        denominators = {t.denominator for e in score.events for t in (e.onset_q, e.duration_q)}
-        self.ppqn = 960
-        if any(d % 7 == 0 for d in denominators):
-            mixed = any(d % 3 == 0 or d % 5 == 0 or 1680 % d for d in denominators)
-            self.ppqn = 3360 if mixed else 1680
-        elif any(960 % d for d in denominators):
-            self.ppqn = 3360
+        self.ppqn = select_ppqn(t for e in score.events for t in (e.onset_q, e.duration_q))
         self.gap_q = config.caesura_gap_q
         commands, self.positions, holds = _marks(score)
         changes = {}
@@ -165,21 +202,8 @@ class PerformanceClock:
         for tick, us in sorted(changes.items()):
             if not self.tempo_map or us != self.tempo_map[-1].us_per_qn:
                 self.tempo_map.append(TempoChange(tick=tick, us_per_qn=us))
-        self._ticks = [t.tick for t in self.tempo_map]
-        self._elapsed = [0]
-        for left, right in pairwise(self.tempo_map):
-            self._elapsed.append(self._elapsed[-1] + left.us_per_qn * (right.tick - left.tick))
+        super().__init__(self.ppqn, self.tempo_map)
 
     def tick(self, q, *, end=False):
         count = (bisect_left if end else bisect_right)(self.positions, q)
         return round((q + count * self.gap_q) * self.ppqn)
-
-    def ms(self, tick):
-        i = bisect_right(self._ticks, tick) - 1
-        elapsed = self._elapsed[i] + (tick - self._ticks[i]) * self.tempo_map[i].us_per_qn
-        return Q(elapsed, self.ppqn * 1000)
-
-    def tick_at_ms(self, ms):
-        elapsed = ms * self.ppqn * 1000
-        i = bisect_right(self._elapsed, elapsed) - 1
-        return self._ticks[i] + round((elapsed - self._elapsed[i]) / self.tempo_map[i].us_per_qn)
