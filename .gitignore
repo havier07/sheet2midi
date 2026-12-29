@@ -1,0 +1,13 @@
+.venv/
+.venv-homr/
+node_modules/
+models/
+data/
+tmp_out/
+tmp_samples/
+.env
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
