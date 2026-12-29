@@ -1,5 +1,6 @@
 -c prohibited.txt
-pypdfium2
+pypdfium2>=5.16
+pypdf>=5
 opencv-python-headless
 numpy
 pillow

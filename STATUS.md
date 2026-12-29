@@ -1,3 +1,32 @@
+# Sheet2Midi · S4A
+
+**Đạt gate S4A local ngày 29/12/2026** trên Windows, Python 3.11.9, Node.js 26.14.0 và ONNX Runtime CPU. Đã chạy cả 5 tệp trong `tmp_samples/` và giữ nguyên bản gốc.
+
+## Kết quả xác minh S4A
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `.venv/Scripts/pytest.exe tests/test_s4a_preprocess.py` | **29/29 qua trong 18,68 giây**, không bỏ qua ca nào |
+| `.venv/Scripts/pytest.exe -q --tb=short` | **260/260 qua trong 46,35 giây**. Còn một cảnh báo Starlette về TestClient dùng httpx |
+| `.venv/Scripts/python.exe scripts/inspect_uvdoc_onnx.py` | CPU nhận `image` và trả `fetch_name_0` dạng float32 NCHW. Ảnh thử 1 × 3 × 256 × 192 giữ nguyên kích thước, giá trị trong [0, 1] |
+| `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s4a-g06` | 7 sự kiện, PPQN 960, sai lệch MIDI–JSON lớn nhất 0 ms |
+| `npm.cmd run build` trong frontend | TypeScript strict và Vite qua với 2.276 module. Vite mất 6,90 giây |
+| `python -m pip check` và `python scripts/check_env.py` trong .venv | Không có phụ thuộc hỏng, Partitura đọc được MusicXML, APP_MODE=local |
+
+## Dữ liệu và phép đo
+
+- PDF vector thật gồm 3 trang nét vẽ, không có hộp chữ. PDFium dựng Gray8 300 DPI, mỗi trang 12.405 × 17.534 px. Lần lượt phát hiện 12, 14 và 10 khuông năm dòng. Với PDF kiểm thử riêng, đã kiểm tra NFC, SMuFL, PUA ngoài dải lõi, U+FFFD, cờ lỗi CMap, tọa độ ở bốn góc xoay và vùng chuyển OCR 400 DPI. PDF scan kiểm thử giữ nguyên byte JPEG, từ chối trích trực tiếp khi thiếu độ phủ 90%, thừa XObject hoặc có nét vector.
+- PNG nền tối có 12 khuông năm dòng. PNG highlight và ảnh chụp có 8 khuông năm dòng cùng 8 khuông một dòng mỗi ảnh. Các trang đã chuẩn hóa có khoảng dòng xấp xỉ 20 px. Hai PNG gốc đều đục. Ca alpha dùng bản sao trong bộ nhớ của PNG RGBA, có thêm điểm trong suốt và bán trong suốt. Ca mờ dùng bản sao làm mờ của PNG nền tối. Ảnh ngẫu nhiên bị từ chối.
+- Trên ảnh chụp laptop, phân vị 85 của góc nghiêng tuyệt đối các đoạn dài giảm từ 8,41° xuống 0,35°. Sau nắn phối cảnh, độ cong 0,28 px nên bỏ qua UVDoc. Đã chạy UVDoc thật trên biến thể uốn cong và tạo bóng từ mẫu nền tối. Độ cong ban đầu 10,22 px, đầu ra mô hình còn 3,92 px. Nhánh dự phòng theo độ lệch dòng khuông giữ đủ 12 khuông và cho kết quả cuối 1,09 px. Trong `layout.json`, `uvdoc_used` cho biết có chạy mô hình, `dewarp_method` cho biết phương pháp được giữ lại.
+- Đã lưu và đọc lại các ảnh trong `tmp_out/s4a/` gồm `dark`, `pink`, `photo`, `curved`, `vector-1` đến `vector-3` và `cmap-check`. Mỗi `preview.png` khớp từng pixel với `gray_clean`.
+
+## Cách dùng và phạm vi
+
+- Cài các gói S4 trong `backend/requirements-omr.txt`. PDFium 5.16.1 xử lý trang và văn bản. Đã thêm `pypdf` để kiểm tra từ điển tài nguyên và toán tử gọi ảnh trước khi trích luồng gốc. Cần có 5 tệp mẫu và `models/UVDoc.onnx` cục bộ để chạy đủ gate. Git bỏ qua các tệp này.
+- `backend.pipeline.pdf_triage.triage_pdf(source)` trả từng trang theo thứ tự. `backend.pipeline.preprocess.preprocess_pdf(source)` và `preprocess_image(source, manual_corners=...)` trả các trang đã phục hồi. Bốn góc tính theo ảnh sau EXIF, bắt đầu từ trên trái theo chiều kim đồng hồ, dạng cặp tọa độ hoặc điểm `{x, y}` theo pixel hay chuẩn hóa. Gọi `page.save(directory)` với một thư mục cho mỗi trang để lưu `preview.png`, `binary_wolf.png`, `layout.json` và các vùng OCR nếu có. `source_bbox` theo thứ tự trái, trên, phải, dưới trong [0, 1] của đúng ảnh preview.
+- `PreprocessError` dùng E104 cho ảnh mờ, E105 khi không tìm được khuông, E202 khi chu kỳ dòng đo bằng RLE dưới 6 px và E203 khi ảnh rỗng. Giữ nguyên nghĩa E104 của XML và E105 của giới hạn trang trong API hiện hữu. Với trang chỉ có khuông một dòng, `staffspace` là `None` vì không có khoảng dòng để đo.
+- S4A chuẩn bị dữ liệu cho Audiveris/HOMR và OCR. Worker API vẫn trả E303 cho PDF/ảnh cho đến khi nối engine ở S4B. Các vùng OCR được tách sẵn cho S4C. Chưa kiểm thử nhận dạng nốt hoặc lời từ ảnh thành MIDI.
+
 # Sheet2Midi · S3
 
 **Đạt gate S3 local trên Windows ngày 29/12/2026.** Chạy `scripts/dev.ps1`, mở http://localhost:5173 và chọn nút Nhập bản nhạc ở cạnh danh sách bài. Có thể thả trực tiếp tệp vào cửa sổ, sắp trang rồi bấm Chuyển đổi. Khi hoàn tất, trình phát mở bản nhạc và tự phát nếu trình duyệt đã cho phép âm thanh.
