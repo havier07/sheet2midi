@@ -1,0 +1,146 @@
+"""Run local CLI tools without a shell. Cancellation is local to the owning worker."""
+from collections.abc import Sequence
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+from threading import Lock
+from uuid import uuid4
+
+if os.name == "nt":
+    import ctypes
+    from ctypes.wintypes import BOOL, DWORD, HANDLE
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p)
+    _kernel.CreateJobObjectW.restype = HANDLE
+    _kernel.OpenProcess.argtypes = (DWORD, BOOL, DWORD)
+    _kernel.OpenProcess.restype = HANDLE
+    _kernel.AssignProcessToJobObject.argtypes = (HANDLE, HANDLE)
+    _kernel.TerminateJobObject.argtypes = (HANDLE, DWORD)
+    _kernel.CloseHandle.argtypes = (HANDLE,)
+
+    def _attach_job(pid: int) -> int:
+        # A job retains descendants even after a CLI launcher exits. At that
+        # point taskkill /T can no longer look up the launcher by its PID.
+        job = _kernel.CreateJobObjectW(None, None)
+        if not job:
+            raise ctypes.WinError(ctypes.get_last_error())
+        handle = _kernel.OpenProcess(0x100 | 0x01, False, pid)  # SET_QUOTA | TERMINATE
+        try:
+            if not handle or not _kernel.AssignProcessToJobObject(job, handle):
+                error = ctypes.get_last_error()
+                _kernel.CloseHandle(job)
+                raise ctypes.WinError(error)
+            return job
+        finally:
+            if handle:
+                _kernel.CloseHandle(handle)
+
+
+def to_ascii_work_path() -> Path:
+    """Create a private directory. The caller owns its lifetime."""
+    base = Path(tempfile.gettempdir()) / "s2m"
+    base.mkdir(exist_ok=True)
+    if os.name == "nt" and not str(base).isascii():
+        buf = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(str(base), buf, len(buf))
+        if 0 < length < len(buf):
+            base = Path(buf.value)
+    if not str(base).isascii():
+        raise ValueError("Configure an ASCII TEMP directory for external tools")
+    path = base / uuid4().hex
+    path.mkdir(mode=0o700)
+    return path
+
+
+class JobCancelled(Exception):
+    pass
+
+
+class _ProcessTree:
+    def __init__(self, process: subprocess.Popen):
+        self.process = process
+        self.cancelled = False
+        self.job = None
+        if os.name == "nt":
+            try:
+                self.job = _attach_job(process.pid)
+            except OSError:
+                if process.poll() is None:
+                    self.kill()
+                    raise
+
+    def kill(self) -> None:
+        if os.name == "nt":
+            try:
+                if self.process.poll() is None:
+                    subprocess.run(
+                        ["taskkill.exe", "/F", "/T", "/PID", str(self.process.pid)],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # Fall through to the kernel job.
+            finally:
+                if self.job:
+                    try:
+                        if not _kernel.TerminateJobObject(self.job, 1):
+                            raise ctypes.WinError(ctypes.get_last_error())
+                    finally:
+                        _kernel.CloseHandle(self.job)
+                        self.job = None
+                elif self.process.poll() is None:
+                    self.process.kill()
+        else:
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.process.wait(timeout=5)
+
+
+_active: dict[str, _ProcessTree] = {}
+_lock = Lock()
+
+
+def cancel_job(job_id: str) -> bool:
+    with _lock:
+        tree = _active.get(job_id)
+        if tree is None or tree.process.poll() is not None:
+            return False
+        tree.cancelled = True
+        tree.kill()
+        return True
+
+
+def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
+                cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """One active command per job. Capture output without pipe backpressure."""
+    if (not math.isfinite(timeout_sec) or timeout_sec <= 0
+            or not job_id or not args or isinstance(args, (str, bytes))):
+        raise ValueError("Expected an argv sequence, job ID and positive timeout")
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        with _lock:
+            if job_id in _active:
+                raise ValueError("Job already has an active process")
+            proc = subprocess.Popen(
+                list(args), cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                start_new_session=os.name != "nt",
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            )
+            tree = _active[job_id] = _ProcessTree(proc)
+        try:
+            proc.wait(timeout=timeout_sec)
+        finally:
+            with _lock:
+                del _active[job_id]
+                if not tree.cancelled:
+                    tree.kill()
+        if tree.cancelled:
+            raise JobCancelled(job_id)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out.read(), err.read())

@@ -1,0 +1,10 @@
+-c prohibited.txt
+pypdfium2
+opencv-python-headless
+numpy
+pillow
+pillow-heif
+onnxruntime
+rapidocr-onnxruntime
+musicdiff
+mir_eval

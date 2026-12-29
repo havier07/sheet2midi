@@ -1,0 +1,5 @@
+# Block transitive installs in the application venv.
+mido<0
+python-rtmidi<0
+PyMuPDF<0
+homr<0

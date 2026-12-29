@@ -1,0 +1,15 @@
+# From repository root, first run python scripts/build_partitura.py
+--find-links .wheels
+-c prohibited.txt
+fastapi
+uvicorn[standard]
+aiosqlite
+lxml
+verovio
+partitura==1.9.1+s2m1
+converter21
+python-multipart
+pydantic-settings>=2
+pytest
+httpx
+hypothesis

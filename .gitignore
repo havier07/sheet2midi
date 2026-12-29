@@ -1,8 +1,15 @@
 .venv/
 .venv-homr/
 node_modules/
-models/
-data/
+/models/*
+!/models/ocr/
+/models/ocr/*
+!/models/ocr/.gitkeep
+/data/
+/frontend/dist/
+/.wheels/
+.pytest_cache/
+.hypothesis/
 tmp_out/
 tmp_samples/
 .env

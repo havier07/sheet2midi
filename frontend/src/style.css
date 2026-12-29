@@ -1,0 +1,35 @@
+body {
+  background: #f5f6ef;
+  color: #163e39;
+  font: 1rem/1.5 "Segoe UI", system-ui, sans-serif;
+  margin: 0;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+}
+main { padding: 1.5rem; }
+header { display: flex; gap: 1rem; align-items: center; font-weight: 600; }
+h1 { font-size: clamp(2.5rem, 12vw, 6rem); letter-spacing: -.055em; margin: .15em 0; }
+p { border-top: 1px solid #c8d3ca; margin: 0 0 1.5rem; padding-top: 1.5rem; }
+p::before {
+  content: "";
+  display: inline-block;
+  width: .65rem;
+  height: .65rem;
+  border-radius: 50%;
+  margin-right: .65rem;
+  background: #8b917f;
+}
+p[data-state="ready"]::before { background: #15844e; }
+p[data-state="error"]::before { background: #c6380e; }
+button {
+  color: white;
+  background: #163e39;
+  border: none;
+  border-radius: .5rem;
+  font: inherit;
+  padding: .65rem 1.2rem;
+  cursor: pointer;
+}
+button:hover { background: #206056; }
+button:disabled { opacity: .65; cursor: wait; }
