@@ -1,3 +1,33 @@
+# Sheet2Midi · S4B
+
+**Đạt gate OCR S4B local ngày 29/12/2026** trên Windows, Python 3.11.9 và ONNX Runtime CPU. Phạm vi lần này là OCR hai lượt và ghép văn bản vào bản nhạc. [PLAN.md](PLAN.md) còn gọi phần này là S4C. Chưa nối Audiveris, HOMR hoặc đổi đường xử lý PDF/ảnh trong API.
+
+## Sửa E104 khi mở MusicXML
+
+- `safe_parse_xml` tước đúng một header PUBLIC Recordare trước khi nạp lxml. Loại tài liệu, tên DTD trên `www.musicxml.org/dtds/` và thẻ gốc phải khớp partwise hoặc timewise. Chặn SYSTEM, ENTITY, tập khai báo nội bộ, DTD lặp và URL lạ. Vẫn tắt tải DTD, phân giải thực thể và truy cập mạng. Tệp trực tiếp, MXL và kết quả MuseScore qua cùng một bộ kiểm tra.
+- Đã thử header 3.1, timewise, UTF-8 BOM, UTF-16 và UTF-32 có BOM, và tệp 4.0 xuất thật từ music21. Kiểm thử tích hợp MuseScore dùng đầu ra mô phỏng.
+
+## Dùng OCR cục bộ
+
+- Sau khi cài `backend/requirements-omr.txt`, chạy `.venv/Scripts/python.exe scripts/prepare_ocr_models.py` một lần khi có mạng. Script kiểm tra SHA-256 của 10 tệp PP-OCRv5 và VietOCR, tổng khoảng 147 MB trong `models/ocr/` được Git bỏ qua. Đã chuẩn bị đủ tệp trên máy này. Worker và pytest không tải mạng. Các ca dựng chữ dùng Arial và Microsoft YaHei của Windows.
+- `ScriptAwareOCR().read_page(page)` nhận `RestoredPage` của S4A. Giữ chữ PDF hợp lệ, dùng ảnh 400 DPI cho vùng lỗi CMap và tự dò chữ bằng DBNet khi không có lớp chữ. Có thể truyền danh sách `TextRegion` theo thứ tự trái, trên, phải, dưới trong [0, 1] của preview. Khung đệm trên 30%, dưới 25% chỉ dùng khi đọc ảnh. Có thể chỉ định hệ chữ hoặc để bộ định tuyến đối chiếu chữ Unicode và điểm của các mô hình cục bộ. Dưới 0,92 mới đọc lượt hai với CLAHE. Nếu lượt hai mất dấu hoặc trả rỗng, giữ lại từ có dấu hoặc kết quả lượt đầu.
+- `fuse_page(page, parts, notes)` trong `backend.pipeline.text_classifier` trả danh sách `Annotation`. Khóa của `parts` là chỉ số khuông từ 0. Dùng `PartInfo` cho mã bè, sustain, bộ gõ và hệ thống, `NoteAnchor` cho ID và hộp đầu nốt, `tuplet_boxes` cho vùng chùm liên. Khi thiếu đích sustain phía trên, `Ped.` không có neo và mang `text_warning`. Ký hiệu động lực xác định qua SMuFL, ký tự nhạc Unicode hoặc `music_glyph=True`. Chữ p, f, mf thiếu bằng chứng có cờ kiểm tra.
+- Lời lưu NFC theo thứ tự logic. `direction` và `display_text` phục vụ trình hiển thị BiDi. Phân lớp theo hàng, giữ Furigana, Yōon, syllabic và extend, ghép cụm chữ CJK/Thái với nốt theo thứ tự ngang. Vị trí từng cụm trong một hộp OCR được ước tính bằng chia đều. Kết quả là chú thích có neo cho bước OMR, chưa xuất MusicXML từ ảnh.
+
+## Kiểm tra S4B
+
+| Lệnh hoặc phép thử | Kết quả |
+| --- | --- |
+| `.venv/Scripts/pytest.exe tests/test_s4b_ocr_fusion.py --tb=short` | **34/34 qua trong 6,12 giây**. Mô hình ONNX tự chọn và đọc đúng ảnh “Nguyễn”, “Thực”, “diễm”, “tự”, “春天”, “مرحبا”. Có kiểm tra DBNet, 5 vùng, neo pedal, chùm liên, dấu và RTL |
+| `.venv/Scripts/pytest.exe -q --tb=short` | **306/306 qua trong 51,28 giây**, không bỏ qua ca nào. Có một cảnh báo Starlette về TestClient dùng httpx |
+| `.venv/Scripts/python.exe -m backend.pipeline.cli` với `tmp_out/s4b/real-music21.musicxml` và `tests/golden/g06.musicxml` | 1 và 7 sự kiện, cùng PPQN 960, sai lệch khứ hồi 0 ms |
+| `npm.cmd run build` trong frontend | TypeScript và Vite thành công, 2.276 module, Vite 6,62 giây |
+| `python -m pip check`, `python scripts/check_env.py`, `python scripts/prepare_ocr_models.py` trong .venv | Không có phụ thuộc hỏng. APP_MODE=local. 10/10 tệp khớp SHA-256 |
+
+- Ảnh thật `tmp_samples/PDFhavePinkHighlight.png` qua S4A có 16 khuông, preview 2.331 × 3.167 px. Bộ lọc bỏ 11 vùng lớn nằm trên khuông trong số 96 vùng tự dò. OCR CPU xử lý 85 vùng trong 45,76 giây khi đang chạy cả pytest. Có 52 vùng chạy lượt hai và 47 vùng có `text_warning`. Kết quả lưu ở `tmp_out/s4b/highlight-ocr.json`, 85 token và 67 chú thích đều đạt NFC và có tọa độ hợp lệ. Chưa có bản chép tay đối chiếu để đo tỷ lệ nhận đúng trên ảnh này. Khi thiếu mốc OMR, nét nhạc vẫn có thể bị đọc thành chữ.
+- Tesseract 5.4 trên máy có eng và osd. Đã chạy CLI qua proc_guard với ảnh “Allegro”. Các ngôn ngữ khác cần traineddata tương ứng nếu phải dùng Tesseract dự phòng. Đã sửa lỗi gọi Tesseract khi lượt hai của mô hình tiếng Hàn trả rỗng và giữ nguyên kết quả lượt đầu có cảnh báo.
+- Ruff qua trên cả 5 tệp Python mới. Khi quét thêm 3 tệp cũ của S1A còn 7 cảnh báo về thứ tự import, mã hóa UTF-8, bắt Exception, cách tạo danh sách và nối chuỗi. Giữ nguyên các đoạn ngoài phạm vi sửa E104.
+
 # Sheet2Midi · S4A
 
 **Đạt gate S4A local ngày 29/12/2026** trên Windows, Python 3.11.9, Node.js 26.14.0 và ONNX Runtime CPU. Đã chạy cả 5 tệp trong `tmp_samples/` và giữ nguyên bản gốc.

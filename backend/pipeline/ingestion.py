@@ -2,7 +2,6 @@
 from io import BytesIO
 from importlib.resources import files
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import threading
@@ -153,13 +152,7 @@ def _from_musescore(raw: bytes, kind: str, settings: Settings,
                                         job_id=job_id, timeout_sec=120, cwd=work)
         if result.returncode or not target.is_file():
             raise ValueError("MuseScore export failed")
-        # Only the local exporter may emit this specific, inert public header.
-        # Input files and all other declarations still go through safe_parse_xml.
-        return re.sub(
-            rb'<!DOCTYPE\s+score-partwise\s+PUBLIC\s+"-//Recordare//DTD MusicXML '
-            rb'[\d.]+ Partwise//EN"\s+"https?://www.musicxml.org/dtds/partwise.dtd"\s*>',
-            b"", target.read_bytes(), count=1,
-        )
+        return target.read_bytes()  # parse_musicxml checks the exporter header too.
     finally:
         shutil.rmtree(work)
 

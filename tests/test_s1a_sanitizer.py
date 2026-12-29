@@ -17,7 +17,7 @@ import pytest
 from backend.core import proc_guard
 from backend.core.config import ROOT, Settings
 from backend.core.schemas import StructuredError
-from backend.core.security import SecurityError
+from backend.core.security import SecurityError, detect_format, safe_parse_xml
 from backend.pipeline import ingestion
 from backend.pipeline.ingestion import ingest
 from backend.pipeline.sanitizer import (
@@ -130,6 +130,49 @@ def test_s1a_local_lexicon():
         assert 38 in terms["percussion"].values()
 
 
+PUBLIC_31 = (b'<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN"'
+             b'\n  "http://www.musicxml.org/dtds/partwise.dtd">')
+
+
+def test_musicxml_public_header_is_stripped_before_parsing(tmp_path):
+    body = score(bar(meter() + note(d=4)))
+    raw = b'\xef\xbb\xbf<?xml version="1.0" encoding="UTF-8"?>\n' + PUBLIC_31 + body
+    path = tmp_path / "standard.musicxml"
+    path.write_bytes(raw)
+    assert detect_format(raw) == "musicxml"
+    assert not safe_parse_xml(raw).getroottree().docinfo.doctype
+    assert ingest(path) == ingest(body)
+    assert clean(raw)[0].findtext(".//pitch/step") == "C"
+
+
+@pytest.mark.parametrize("header", [
+    PUBLIC_31[:-1] + b' [<!ENTITY x SYSTEM "file:///secret">]>',
+    PUBLIC_31[:-1] + b' [<!ELEMENT score-partwise ANY>]>',
+    PUBLIC_31.replace(b"http://www.musicxml.org", b"https://example.org"),
+    PUBLIC_31.replace(b"Partwise", b"Timewise"),
+    PUBLIC_31 + PUBLIC_31,
+    PUBLIC_31 + b'<!ENTITY x "text">',
+    b'<!DOCTYPE score-partwise SYSTEM "file:///secret">',
+])
+def test_unsafe_score_headers_still_blocked(header):
+    with pytest.raises(SecurityError, match="E104"):
+        safe_parse_xml(header + score(bar()))
+
+
+def test_public_header_cannot_be_used_for_other_roots():
+    with pytest.raises(SecurityError, match="E104"):
+        safe_parse_xml(PUBLIC_31 + b"<mei/>")
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-32"])
+def test_wide_musicxml_declaration(encoding):
+    prolog = f'<?xml version="1.0" encoding="{encoding}"?>'
+    xml = prolog + PUBLIC_31.decode() + "<score-partwise>Điệu</score-partwise>"
+    assert safe_parse_xml(xml.encode(encoding)).text == "Điệu"
+    with pytest.raises(SecurityError, match="E104"):
+        safe_parse_xml(xml.replace(".dtd\">", '.dtd" [<!ENTITY a "x">]>').encode(encoding))
+
+
 @pytest.mark.parametrize("kind", ["xml", "musicxml", "mxl"])
 def test_timewise_and_mxl_manifest_order(tmp_path, kind):
     xml = ('<score-timewise><part-list><score-part id="P1"><part-name>A</part-name>'
@@ -137,6 +180,8 @@ def test_timewise_and_mxl_manifest_order(tmp_path, kind):
            '</part-list><measure number="0" implicit="yes" id="bar0">'
            f'<part id="P2">{note("F")}</part><part id="P1">{note("D")}</part>'
            '</measure></score-timewise>').encode()
+    header = PUBLIC_31.replace(b"partwise", b"timewise").replace(b"Partwise", b"Timewise")
+    xml = header.replace(b'"', b"'").replace(b"http:", b"https:") + xml
     if kind == "mxl":
         xml = archive(**{"decoy.xml": b"<x/>", "sheet/score.xml": xml,
                          "META-INF/container.xml": '<container xmlns="urn:test"><rootfiles>'

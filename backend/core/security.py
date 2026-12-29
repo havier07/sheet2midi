@@ -68,19 +68,58 @@ def validate_zip(raw_bytes: bytes) -> list[str]:
         raise SecurityError(code, "Invalid archive") from exc
 
 
+# Match the prolog only. The two identifiers must agree with the root, and
+# there is no grammar here for an internal subset or a SYSTEM declaration.
+_SCORE_HEADER = re.compile(
+    rb"""(?:\xef\xbb\xbf)?(?:\s++|<\?.*?\?>|<!--.*?-->)*+"""
+    rb"""(?P<dtd><!DOCTYPE\s+score-(?P<kind>partwise|timewise)\s+PUBLIC\s+"""
+    rb"""(?P<q>["'])-//Recordare//DTD MusicXML [0-9]+\.[0-9]+ """
+    rb"""(?P<title>Partwise|Timewise)//EN(?P=q)\s+"""
+    rb"""(?P<u>["'])https?://www\.musicxml\.org/dtds/(?P=kind)\.dtd(?P=u)\s*>)""",
+    re.DOTALL,
+)
+_DECLARATION = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
+
+
+def _strip_score_header(data: bytes) -> tuple[bytes, str]:
+    # Match complete code points, never a NUL-stripped copy. Preserve the
+    # original BOM, byte order and declared encoding for libxml2.
+    code = ErrorCode.E104_UNSAFE_XML
+    encoding = None
+    for codec in ("utf-32-le", "utf-32-be", "utf-16-le", "utf-16-be"):
+        if data.startswith("\ufeff".encode(codec)):
+            encoding = codec
+            try:
+                data = data.decode(codec).encode("utf-8")
+            except UnicodeError as exc:
+                raise SecurityError(code, "Malformed XML encoding") from exc
+            break
+    header = _SCORE_HEADER.match(data)
+    if not header or header["title"].lower() != header["kind"]:
+        raise SecurityError(code, "DTD and entity declarations are forbidden")
+    start, end = header.span("dtd")
+    data = data[:start] + data[end:]
+    if _DECLARATION.search(data.replace(b"\x00", b"")):
+        raise SecurityError(code, "Additional declarations are forbidden")
+    if encoding:
+        data = data.decode("utf-8").encode(encoding)
+    return data, "score-" + header["kind"].decode("ascii")
+
+
 def safe_parse_xml(raw_bytes: bytes) -> etree._Element:
     code = ErrorCode.E104_UNSAFE_XML
+    expected = None
     # Stripping NULs for the scan also covers UTF-16/32 in both byte orders.
-    if re.search(rb"<!\s*(DOCTYPE|ENTITY)", raw_bytes.replace(b"\x00", b""), re.I):
-        raise SecurityError(code, "DTD and entity declarations are forbidden")
+    if _DECLARATION.search(raw_bytes.replace(b"\x00", b"")):
+        raw_bytes, expected = _strip_score_header(raw_bytes)
     parser = etree.XMLParser(resolve_entities=False, no_network=True,
                              load_dtd=False, huge_tree=False)
     try:
         root = etree.fromstring(raw_bytes, parser=parser)
     except (etree.XMLSyntaxError, ValueError) as exc:
         raise SecurityError(code, "Malformed XML") from exc
-    if root.getroottree().docinfo.doctype:
-        raise SecurityError(code, "DTD is forbidden")
+    if root.getroottree().docinfo.doctype or (expected and root.tag != expected):
+        raise SecurityError(code, "Unexpected DTD or score root")
     return root
 
 

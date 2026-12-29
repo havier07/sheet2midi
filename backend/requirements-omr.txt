@@ -7,5 +7,7 @@ pillow
 pillow-heif
 onnxruntime
 rapidocr-onnxruntime
+regex>=2024.11.6
+python-bidi>=0.6.6
 musicdiff
 mir_eval
