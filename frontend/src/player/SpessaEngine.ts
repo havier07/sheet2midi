@@ -1,0 +1,267 @@
+import type { Sequencer, WorkletSynthesizer } from 'spessasynth_lib'
+import processor from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
+import { clamp, upper, type Score, type Beat } from './score'
+import { localFont, type SoundFontProvider } from './SoundFontProvider'
+
+export interface Mix {
+  muted: Set<number>
+  solo: Set<number>
+  transpose: number
+  speed: number
+  volume: number
+  metronome: boolean
+  count: number
+  loop: boolean
+  a: number
+  b: number
+}
+
+export class SpessaEngine {
+  private ctx?: AudioContext
+  private synth?: WorkletSynthesizer
+  private output?: GainNode
+  private meter?: AnalyserNode
+  private samples = new Float32Array(512)
+  level() {
+    if (!this.meter) return 0
+    this.meter.getFloatTimeDomainData(this.samples)
+    let peak = 0
+    for (const value of this.samples) peak = Math.max(peak, Math.abs(value))
+    return peak
+  }
+  private seq?: Sequencer
+  private core?: typeof import('./audioRuntime')
+  private loading?: Promise<void>
+  private disposed = false
+  private position = 0
+  private countUntil = 0
+  private clickIndex = 0
+  private clicks = new Set<OscillatorNode>()
+  private timer?: number
+  private last = -Infinity
+  private loadingSong = false
+  playing = false
+  mix: Mix
+  constructor(readonly score: Score, private notify: () => void, private font: SoundFontProvider = localFont) {
+    this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:.8,
+      metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
+  }
+  get counting() { return !!this.countUntil }
+  get start() { return this.mix.loop ? this.score.timing.bars[this.mix.a].ms : 0 }
+
+  // Only called synchronously from a click or key press, before any await.
+  async playFromGesture() {
+    const ctx = this.ctx ??= new AudioContext({latencyHint:'interactive'})
+    const resume = ctx.resume()
+    this.loading ??= this.initialize(ctx).catch(error => {
+      this.synth?.destroy()
+      this.loading = undefined
+      this.seq = undefined
+      throw error
+    })
+    await Promise.all([resume, this.loading])
+    if (this.disposed) return
+    if (this.position >= this.score.timing.duration) this.position = this.start
+    this.playing = true
+    const {count, speed, a, loop} = this.mix
+    if (count && this.position === this.start) {
+      const bar = this.score.timing.bars[loop ? a : 0]
+      const n = count * bar.count
+      const step = bar.stepMs / (1000 * speed)
+      const first = ctx.currentTime + .025
+      this.countUntil = first + n * step
+      for (let i = 0; i < n; i++) this.click(first + step * i, i % bar.count === 0)
+      this.timer = window.setTimeout(() => this.begin(), (this.countUntil - ctx.currentTime) * 1000)
+    } else this.begin()
+    this.notify()
+  }
+  private async initialize(ctx: AudioContext) {
+    const [bank, core] = await Promise.all([
+      this.font.load(this.score.tracks.map(t => t.program)), import('./audioRuntime'),
+      ctx.audioWorklet.addModule(processor)])
+    const {WorkletSynthesizer,Sequencer} = core
+    this.core = core
+    if (this.disposed) return
+    const synth = this.synth = new WorkletSynthesizer(ctx)
+    this.output = ctx.createGain()
+    synth.connect(this.output)
+    this.meter = ctx.createAnalyser()
+    this.meter.fftSize = this.samples.length
+    this.output.connect(this.meter).connect(ctx.destination)
+    await Promise.all([synth.isReady, synth.soundBankManager.addSoundBank(bank.slice(0), 'local')])
+    if (this.disposed) return
+    const seq = this.seq = new Sequencer(synth, {skipToFirstNoteOn:false})
+    seq.autoNextSong = false
+    seq.eventHandler.addEvent('songEnded','transport', () => {
+      this.playing = false
+      this.position = this.score.timing.duration
+      this.cancelClicks()
+      this.notify()
+    })
+    seq.eventHandler.addEvent('timeChange','beat', () => {
+      this.last = -Infinity
+    })
+    await this.loadSong()
+  }
+  private loadSong() {
+    const seq = this.seq!
+    const {BasicMIDI,MIDIMessage} = this.core!
+    const {loop, a, b} = this.mix
+    const {bars, end} = this.score.meta
+    const midi = BasicMIDI.fromArrayBuffer(this.score.midi.slice(0))
+    // A hard loop in the audio thread invokes setTimeTicks -> sendMIDIReset ->
+    // sendMIDIAllOff (stopAll) and native CC/program/tempo chasing even in a hidden tab.
+    if (loop) {
+      const boundary = bars[b+1]?.tick ?? end
+      // A tie or empty bar may have no wire event at B. Give the native
+      // sequencer an exact boundary on the in-memory conductor track.
+      midi.tracks[0].addEvents(0, new MIDIMessage(boundary, 0x06, new Uint8Array()))
+      midi.flush(true)
+      midi.loop = {start:bars[a].tick, end:boundary, type:'hard'}
+    }
+    this.loadingSong = true
+    return new Promise<void>((resolve, reject) => {
+      seq.eventHandler.addEvent('midiError', 'load', error => {
+        this.loadingSong = false
+        reject(error)
+      })
+      seq.eventHandler.addEvent('songChange', 'load', () => {
+        this.loadingSong = false
+        seq.loopCount = loop ? Infinity : 0
+        this.applyMix()
+        seq.currentTime = this.position / 1000
+        if (this.playing && !this.counting) seq.play()
+        resolve()
+      })
+      seq.loadNewSongList([midi])
+    })
+  }
+  private begin() {
+    if (!this.playing || this.disposed) return
+    this.countUntil = 0
+    this.last = -Infinity
+    this.seq!.currentTime = this.position / 1000
+    this.seq!.play()
+    this.notify()
+  }
+  private click(at: number, accent: boolean) {
+    const ctx = this.ctx!
+    const oscillator = ctx.createOscillator()
+    const gain = ctx.createGain()
+    oscillator.frequency.value = accent ? 1540 : 980
+    gain.gain.setValueAtTime(accent ? .22 : .13, at)
+    gain.gain.exponentialRampToValueAtTime(.0001, at + .047)
+    oscillator.connect(gain).connect(this.output!)
+    this.clicks.add(oscillator)
+    oscillator.onended = () => { this.clicks.delete(oscillator); gain.disconnect() }
+    oscillator.start(at)
+    oscillator.stop(at + .05)
+  }
+  private cancelClicks() {
+    window.clearTimeout(this.timer)
+    this.countUntil = 0
+    this.last = -Infinity
+    this.clicks.forEach(o => o.stop())
+    this.clicks.clear()
+  }
+  private schedule(ms: number, beats: Beat[], ctx: AudioContext) {
+    if (ms < this.last || ms - this.last > 250) this.clickIndex = upper(beats, ms - 35, b => b.ms)
+    this.last = ms
+    const limit = this.mix.loop ? this.score.timing.bars[this.mix.b].endMs : Infinity
+    while (this.clickIndex < beats.length) {
+      const b = beats[this.clickIndex]
+      if (b.ms >= limit || b.ms > ms + 100 * this.mix.speed) break
+      this.click(ctx.currentTime + Math.max(0, b.ms - ms) / (1000 * this.mix.speed), b.accent)
+      this.clickIndex++
+    }
+  }
+  read = () => {
+    const ctx = this.ctx
+    let ms = this.position
+    if (ctx && this.playing && !this.loadingSong) {
+      if (this.counting) ms = Math.min(0,(ctx.currentTime - this.countUntil) * 1000 * this.mix.speed)
+      else {
+        ms = this.seq!.currentTime * 1000
+        if (this.mix.metronome) this.schedule(ms, this.score.timing.beats, ctx)
+      }
+    }
+    return {ctx, ms, playing:this.playing}
+  }
+  pause() {
+    if (this.playing && !this.counting) this.position = this.read().ms
+    this.playing = false
+    this.seq?.pause()
+    this.synth?.stopAll()
+    this.cancelClicks()
+    this.notify()
+  }
+  stop() { this.pause(); this.seek(this.start) }
+  seek(ms: number) {
+    const wasCounting = this.counting
+    this.cancelClicks()
+    this.position = clamp(ms, 0, this.score.timing.duration)
+    if (this.seq) {
+      this.synth!.stopAll()
+      this.seq.currentTime = this.position / 1000
+      if (wasCounting && this.playing) this.seq.play()
+    }
+    this.notify()
+  }
+  configure(changes: Partial<Mix>) {
+    const old = this.mix
+    this.mix = {...old,...changes}
+    this.mix.speed = clamp(this.mix.speed,.25,2)
+    this.mix.transpose = clamp(Math.round(this.mix.transpose),-12,12)
+    if (old.loop !== this.mix.loop || (this.mix.loop && (old.a !== this.mix.a || old.b !== this.mix.b))) {
+      if (this.counting) this.pause()
+      this.position = this.mix.loop ? this.start : this.read().ms
+      this.cancelClicks()
+      if (this.seq) {
+        this.seq.pause()
+        this.synth!.stopAll()
+        void this.loadSong()
+      }
+    } else {
+      if (!this.counting && (old.speed !== this.mix.speed || old.metronome !== this.mix.metronome)) this.cancelClicks()
+      this.applyMix()
+    }
+    this.notify()
+  }
+  private applyMix() {
+    if (!this.synth || !this.seq) return
+    const {muted,solo,transpose,speed,volume} = this.mix
+    this.output!.gain.setTargetAtTime(volume, this.ctx!.currentTime,.01)
+    if (this.seq.playbackRate !== speed) this.seq.playbackRate = speed
+    for (const {channel} of this.score.tracks) {
+      const ch = this.synth.midiChannels[channel]
+      if (!ch) continue
+      const mute = muted.has(channel) || (solo.size > 0 && !solo.has(channel))
+      if (ch.systemParameters.isMuted !== mute) ch.setSystemParameter('isMuted', mute)
+      if (channel % 16 !== 9 && ch.systemParameters.keyShift !== transpose) ch.setSystemParameter('keyShift', transpose)
+    }
+  }
+  async wav() {
+    const {BasicMIDI,WorkletSynthesizer,audioBufferToWav} = await import('./audioRuntime')
+    const bank = await this.font.load(this.score.tracks.map(t => t.program))
+    const midiSequence = BasicMIDI.fromArrayBuffer(this.score.midi.slice(0))
+    const sampleRate = 44100
+    const frames = Math.ceil((midiSequence.duration + 2) * sampleRate)
+    const ctx = new OfflineAudioContext(2, frames, sampleRate)
+    await ctx.audioWorklet.addModule(processor)
+    const synth = new WorkletSynthesizer(ctx)
+    synth.connect(ctx.destination)
+    try {
+      await synth.startOfflineRender({midiSequence, loopCount:0, soundBankList:[
+        {bankOffset:0, soundBankBuffer:bank.slice(0)}
+      ], sequencerOptions:{skipToFirstNoteOn:false}})
+      return audioBufferToWav(await ctx.startRendering())
+    } finally { synth.destroy() }
+  }
+  destroy() {
+    this.disposed = true
+    this.playing = false
+    this.cancelClicks()
+    this.synth?.destroy()
+    void this.ctx?.close()
+  }
+}

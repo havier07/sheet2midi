@@ -1,4 +1,41 @@
-# Sheet2Midi · S1C
+# Sheet2Midi · S2A
+
+**Đạt gate S2A trong sandbox ngày 29/12/2026.** Phạm vi theo yêu cầu hiện tại là Clean Sheet, AudioWorklet, đồng hồ và Karaoke. [PLAN.md](PLAN.md) vẫn dùng thứ tự cũ. Không thay đổi mã backend, schema 2.1 hoặc mẫu golden.
+
+## Kiểm tra S2A
+
+| Lệnh hoặc phép đo | Kết quả |
+| --- | --- |
+| `npm.cmd run build` trong frontend | TypeScript strict và Vite 6.4.6 thành công, mã thoát 0. 2.270 module, Vite 4,47 giây. JS chính 263,87 KB và phần âm thanh nạp theo nhu cầu 457,97 KB trước gzip |
+| `node --test tests/player.test.mjs` trong frontend, Node 26.14.0 | 6/6 qua, bao gồm ID trùng, hai nốt đồng âm dùng chung Note-On, tie, repeat, bù trễ, nhịp 6/8, caesura và so sánh duyệt tuần tự với tra cứu sau tua. Node báo môi trường CLI không có localStorage |
+| `.\.venv\Scripts\pytest.exe --tb=short` | 223/223 qua trong 89,39 giây |
+| `.\.venv\Scripts\python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s2a-cli-g06` | 7 sự kiện, PPQN 960, sai lệch khứ hồi 0 ms |
+| Playwright MCP trên `http://localhost:5173/` | Hai lần mở, Console cuối phiên 0 lỗi, 0 cảnh báo. Đã kiểm tra giao diện desktop và khung hẹp, đã dừng dev server, cổng 5173 không còn listener |
+
+### Kết quả trên trình duyệt
+
+- `g03` đếm vào từ thời gian âm, lần lượt sáng hai đoạn nối ở mỗi lượt. Cả SVG và Karaoke chuyển “Một” sang “Hai” rồi về “Một” khi lặp A–B.
+- Mã mẫu trong repo khác ví dụ trong yêu cầu. `g04` là sáo 6/8 đổi tempo, click nốt thứ hai chuyển sang khoảng 20,82 giây. `g05` có 18 bè, kiểm tra đủ 18 nốt sáng, 18 kênh Mixer và Solo ở cổng 2. `g06` có dây vi âm và trống. Khi tăng một bán cung, AudioWorklet nhận keyShift trên kênh tuyệt đối 0, 16, 17, 18, 19. Kênh 9 (Ch10) không nhận lệnh đổi tông.
+- `g07` có tín hiệu audio tại cả bốn lần lấy mẫu khoảng 169, 669, 1.149, 1.635 ms. Chữ đang sáng trên SVG và Karaoke khớp tiếng Việt, CJK, Ả Rập và Do Thái. Đã sửa lỗi chồng chữ và cắt chuỗi 48 ký tự bằng căn lại dòng và đo chữ sau khi Noto tải xong. Tệp WAV tải thử có 705.736 byte, có dữ liệu âm thanh.
+- Mẫu 160 ô nhịp được dàn thành 5 trang ở một kích thước desktop. Khi tua đầu, cuối và giữa, DOM có lần lượt 2, 2 và 3 SVG. Ở lần đo sau khi chỉnh placeholder, chiều cao vùng cuộn không đổi khi tua xa. Giấy chiếm khoảng 79,4% khung desktop thử nghiệm khi đóng Karaoke. Worker giữ tối đa 7 SVG.
+- Đo tín hiệu Web Audio qua AnalyserNode và đối chiếu DOM cùng lệnh AudioWorklet. Chưa đo độ trễ âm học tại loa hoặc tai nghe Bluetooth thật. Sai lệch 0 ms của CLI chỉ áp dụng cho MIDI và JSON.
+
+## Chạy sandbox
+
+Từ thư mục gốc, dùng môi trường Python S1C đã cài và Node.js 20+ cho ứng dụng. Kiểm thử trực tiếp tệp TypeScript bằng Node cần bản hỗ trợ chạy TypeScript như Node 26 đã dùng ở trên.
+
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev
+```
+
+- `predev` và `prebuild` dùng `scripts/prepare.mjs` để tạo bộ dữ liệu cục bộ khi cần. `npm.cmd run sandbox` biên dịch lại toàn bộ sau thay đổi compiler. Thư mục sinh `public/sandbox/` được bỏ qua trong Git. Ngoài 10 golden có hai bài tập piano tổng hợp 32 và 160 ô nhịp. File `timeline.json` bổ sung thứ tự ô theo lượt, các khoảng ngắt, tên stem và chỉ số nhịp từ Track 0 vì sync_map 2.1 chưa có những trường này.
+- Ưu tiên `public/soundfonts/default.sf3`, dự phòng `default.sf2` có sẵn trên máy và cache IndexedDB. SF2 được Git bỏ qua, bản clone mới cần SoundFont cục bộ riêng. Cloud mới có giao diện tải theo GM program. WAV xuất bản expressive gốc qua OfflineAudioContext riêng, không áp dụng các thay đổi nghe thử. Menu tải có cả bản strict và từng stem.
+- S1C đã chọn lời theo lượt. Khi thiếu ranh giới câu, Karaoke nhóm theo khoảng nghỉ, dấu câu, lượt và độ dài. Furigana, tầng lời bổ sung và cảnh báo theo ID phụ thuộc dữ liệu nguồn. Các golden hiện tại chưa có đủ dữ liệu để kiểm tra trực quan hết các nhánh này.
+- Đồng hồ duyệt hai con trỏ cho từng luồng, chỉ xử lý mốc đi qua. Tua và quay lại tab dùng cây khoảng, chi phí O(log N + K) với K là số phần tử cần tô sáng. Thời gian khởi tạo Verovio phụ thuộc máy. Sandbox tái sử dụng một worker khi đổi bản.
+
+## Mốc S1C
 
 **Đạt gate S1C ngày 29/12/2026** trên Windows, Python 3.11.9 trong `.venv`, Verovio 6.5.0 và Node.js 26.14.0. Phạm vi theo yêu cầu lần này gồm cầu nối MEI, bộ ghi và đọc SMF 1, compiler, CLI, 10 mẫu chuẩn và kiểm thử thuộc tính. [PLAN.md](PLAN.md) vẫn dùng cách chia giai đoạn ban đầu.
 

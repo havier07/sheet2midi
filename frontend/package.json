@@ -6,11 +6,27 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "predev": "node scripts/prepare.mjs",
+    "prebuild": "node scripts/prepare.mjs",
+    "sandbox": "node scripts/prepare.mjs --force"
   },
   "dependencies": {
+    "@fontsource/noto-sans": "^6.0.1",
+    "@fontsource/noto-sans-arabic": "^6.0.0",
+    "@fontsource/noto-sans-devanagari": "^6.0.0",
+    "@fontsource/noto-sans-hebrew": "^6.0.1",
+    "@fontsource/noto-sans-jp": "^6.0.1",
+    "@fontsource/noto-sans-kr": "^6.0.1",
+    "@fontsource/noto-sans-sc": "^6.0.1",
+    "@fontsource/noto-sans-thai": "^6.0.0",
+    "@fontsource/noto-serif": "^6.0.1",
+    "lucide-react": "^1.96.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "spessasynth_core": "4.4.16",
+    "spessasynth_lib": "^4.4.13",
+    "verovio": "^6.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

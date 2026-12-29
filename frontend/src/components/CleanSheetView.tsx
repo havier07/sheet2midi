@@ -1,0 +1,252 @@
+import { memo, useEffect, useRef, useState } from 'react'
+import type { AudioClockMaster } from '../player/AudioClockMaster'
+import { clamp, upper, type Score } from '../player/score'
+import { rtl } from './KaraokeBar'
+
+interface Props {
+  score: Score
+  title: string
+  zoom: number
+  clock: AudioClockMaster
+  seek: (ms: number) => void
+  report: (message: string) => void
+  pageChange: (value: string) => void
+}
+interface Layout { count: number; width: number; height: number; revision: number }
+type WorkerReply = {revision: number; error?: string; count: number; pages: number[]; page: number; svg: string}
+
+// One sandbox, one WASM runtime. Never reuse a message revision across scores.
+let sharedWorker: Worker | undefined
+let generation = 0
+if (import.meta.hot) import.meta.hot.dispose(() => sharedWorker?.terminate())
+
+function fitLyrics(page: HTMLDivElement) {
+  const rows = new Map<string,SVGTextElement[]>()
+  for (const text of page.querySelectorAll<SVGTextElement>('g.syl text')) {
+    const row = text.getAttribute('y')!
+    if (!rows.has(row)) rows.set(row,[])
+    rows.get(row)!.push(text)
+    if (rtl(text.textContent ?? '')) text.setAttribute('direction','rtl')
+  }
+  const x = (t: SVGTextElement) => Number(t.getAttribute('x'))
+  const right = page.querySelector('svg')!.viewBox.baseVal.width * 10 - 1200
+  for (const row of rows.values()) {
+    row.sort((a,b) => x(a)-x(b))
+    const sizes = row.map(t => t.getComputedTextLength())
+    row.forEach((text,i) => {
+      const available = Math.max(280,(row[i+1] ? x(row[i+1]) : right) - x(text) - 110)
+      const leaf = text.querySelector('tspan[font-size]')
+      if (!leaf || sizes[i] <= available) return
+      // The bundled SMuFL metrics do not measure all Noto scripts. Fit narrow
+      // collisions and wrap long runs without splitting a grapheme or changing IDs.
+      const graphemes = [...new Intl.Segmenter(undefined,{granularity:'grapheme'})
+        .segment(leaf.textContent ?? '')].map(g=>g.segment)
+      const lines = Math.ceil(sizes[i]/(available*1.35))
+      const n = Math.max(1,Math.ceil(graphemes.length/lines))
+      if (lines > 1) {
+        leaf.textContent = ''
+        for (let k=0;k<graphemes.length;k+=n) {
+          const line = document.createElementNS('http://www.w3.org/2000/svg','tspan')
+          line.setAttribute('x',String(x(text)))
+          line.setAttribute('dy',k ? '1.3em':'0')
+          line.textContent = graphemes.slice(k,k+n).join('')
+          leaf.append(line)
+        }
+      }
+      for (const part of lines > 1 ? leaf.children : [leaf]) {
+        part.setAttribute('lengthAdjust','spacingAndGlyphs')
+        part.setAttribute('textLength',String(Math.min(available, sizes[i]/lines)))
+      }
+    })
+  }
+}
+
+const Page = memo(function Page({svg}: {svg: string}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    const page = ref.current!
+    if (!page.querySelector('g.syl')) return
+    // Request actual fallback fonts before measuring SVG text.
+    page.getBoundingClientRect()
+    let alive = true
+    void document.fonts.ready.then(()=>{if (alive) fitLyrics(page)})
+    return ()=>{alive=false}
+  },[svg])
+  return <div ref={ref} className="engraving" dangerouslySetInnerHTML={{__html:svg}} />
+})
+
+export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange}: Props) {
+  const root = useRef<HTMLDivElement>(null)
+  const [layout,setLayout] = useState<Layout>()
+  const [center,setCenter] = useState(1)
+  const [svgs,setSvgs] = useState(new Map<number,string>())
+  const worker = useRef<Worker>(null)
+  const pages = useRef(new Map<string,number>())
+  const target = useRef<string | undefined>(undefined)
+  const painted = useRef(new Set<string>())
+  const pending = useRef(new Set<number>())
+  const windowPage = useRef(1)
+  const revision = useRef(0)
+
+  useEffect(() => {
+    const view = root.current!
+    const doc = new DOMParser().parseFromString(score.mei, 'application/xml')
+    const measures = [...doc.querySelectorAll('measure')]
+    const ids = measures.map(m => m.getAttribute('xml:id')!)
+    const staves = doc.querySelectorAll('scoreDef:first-of-type staffDef').length
+    const w = worker.current = sharedWorker ??= new Worker(new URL('../workers/verovio.worker.ts',import.meta.url), {type:'module'})
+    w.onerror = () => { sharedWorker = undefined; w.terminate(); report('Không thể nạp Verovio WASM') }
+    w.onmessage = ({data}: MessageEvent<WorkerReply>) => {
+      if (data.revision !== revision.current) return
+      if (data.error) { report(data.error); return }
+      if (data.count) {
+        const map = pages.current
+        map.clear()
+        measures.forEach((m,i) => m.querySelectorAll('note,syl,rest').forEach(el => {
+          map.set(el.getAttribute('xml:id')!,data.pages[i] || 1)
+        }))
+        const destination = clock.time > 0 && clock.focus && map.get(clock.focus)
+        const current = destination || Math.min(windowPage.current,data.count)
+        target.current = destination ? clock.focus : undefined
+        windowPage.current = current
+        pending.current.clear()
+        setCenter(current)
+        setSvgs(new Map())
+        setLayout({count:data.count,width,height,revision:data.revision})
+      } else {
+        pending.current.delete(data.page)
+        if (Math.abs(windowPage.current-data.page) > 1) return
+        setSvgs(prev => new Map(prev).set(data.page,data.svg))
+        report('')
+      }
+    }
+    let width = 0, height = 0, timer = 0
+    const paginate = () => {
+      const next = clamp(Math.round(view.clientWidth * 1.78), score.sync.lyrics.length ? 1750 : 850, 2500)
+      if (next === width) return
+      width = next
+      height = Math.max(1900, Math.round(width * 1.31), staves * 265 + 260)
+      revision.current = ++generation
+      w.postMessage({revision:revision.current,mei:score.mei,measures:ids,width,height})
+    }
+    const resize = new ResizeObserver(() => {
+      clearTimeout(timer)
+      timer = window.setTimeout(paginate,180)
+    })
+    resize.observe(view)
+    view.scrollTop = 0
+    report('Đang nạp Verovio WASM và dàn trang…')
+    paginate()
+    return () => { resize.disconnect(); clearTimeout(timer); w.onmessage = null; w.onerror = null }
+  }, [score,clock,report])
+
+  useEffect(() => {
+    if (!layout) return
+    const view = root.current!
+    const observer = new IntersectionObserver(entries => {
+      if (target.current) return
+      for (const e of entries) if (e.isIntersecting) {
+        const p = Number((e.target as HTMLElement).dataset.page)
+        windowPage.current = p
+        setCenter(p)
+      }
+    },{root:view, rootMargin:`-${Math.floor(view.clientHeight*.32)}px 0px -${Math.floor(view.clientHeight*.66)}px 0px`})
+    view.querySelectorAll('[data-page]').forEach(p => observer.observe(p))
+    return () => observer.disconnect()
+  },[layout])
+
+  useEffect(() => {
+    if (!layout) return
+    pageChange(center + ' / ' + layout.count)
+    setSvgs(prev => {
+      if (![...prev.keys()].some(k => Math.abs(center-k)>1)) return prev
+      return new Map([...prev].filter(([k]) => Math.abs(center-k)<=1))
+    })
+    for (const page of [center,center+1,center-1]) {
+      if (page < 1 || page > layout.count || svgs.has(page) || pending.current.has(page)) continue
+      pending.current.add(page)
+      worker.current!.postMessage({revision:layout.revision,page})
+    }
+  },[layout,center,svgs,pageChange])
+
+  useEffect(() => {
+    const view = root.current!
+    const sync = score.sync
+    const find = (id: string) => document.getElementById(id)
+    const mark = (id: string, cls: string) => find(id)?.classList.add(cls)
+    sync.rhythm_warning?.forEach(id => mark(id,'rhythm-warning'))
+    sync.text_warning?.forEach(id => mark(id,'text-warning'))
+    for (const warning of sync.warnings) {
+      const [type,id] = warning.split(':')
+      if (id && type === 'rhythm_warning') mark(id.trim(),'rhythm-warning')
+      if (id && type === 'text_warning') mark(id.trim(),'text-warning')
+    }
+    sync.lyrics.forEach(l => {
+      if (l.text_warning) mark(l.mei_syl_id,'text-warning')
+    })
+    function highlight(follow = true) {
+      for (const id of painted.current) if (!clock.counts.has(id)) find(id)?.classList.remove('active')
+      painted.current.clear()
+      for (const [id,color] of clock.colors) {
+        const el = find(id)
+        if (!el) continue
+        el.style.setProperty('--track',color)
+        el.classList.add('active')
+        painted.current.add(id)
+      }
+      const id = target.current ?? (follow ? clock.focus : undefined)
+      if (!id || !layout) return
+      const page = pages.current.get(id)
+      if (!page) return
+      if (Math.abs(windowPage.current - page) > 1 || !svgs.has(page)) {
+        target.current = id
+        windowPage.current = page
+        setCenter(page)
+        return
+      }
+      target.current = undefined
+      const note = find(id)
+      if (!note) return
+      const bounds = view.getBoundingClientRect()
+      const box = (note.closest('.staff') ?? note).getBoundingClientRect()
+      if (view.scrollWidth > view.clientWidth) {
+        const head = note.getBoundingClientRect()
+        if (head.left < bounds.left || head.right > bounds.right)
+          view.scrollLeft += head.left - bounds.left - view.clientWidth*.3
+      }
+      const y = box.top - bounds.top
+      if (y < 0 || y + box.height > view.clientHeight - 16) {
+        const top = view.scrollTop + y - view.clientHeight * .28
+        view.scrollTo({top, behavior:Math.abs(top-view.scrollTop)>view.clientHeight ? 'instant':'smooth'})
+      }
+    }
+    highlight(false)
+    return clock.subscribe(highlight)
+  },[layout,svgs,clock,score])
+
+  const bpm = Math.round(score.timing.tempos[0].bpm)
+  const study = score.id === 'study'
+  return <div className="viewport" ref={root} onClick={event => {
+    const note = (event.target as Element).closest('g.note')
+    if (!note) return
+    const times = clock.positions.get(note.id)
+    if (times?.length) seek(times[Math.max(0,upper(times,clock.time,t=>t)-1)])
+  }}>
+    <div className="pages" style={{width:zoom+'%'}}>
+      {Array.from({length:layout?.count ?? 1}, (_,i) => {
+        const svg = Math.abs(center-i-1)<=1 && svgs.get(i+1)
+        return <article key={i} data-page={i+1} className="paper">
+          {!i && <div className="scoreHeading">
+            <h1>{title}</h1>
+            <div><b>{study && 'Andante '}(♩ = {bpm})</b>
+              <i>{study ? 'Piano solo' : score.meta.stems.length + ' bè'}</i></div>
+          </div>}
+          <div style={{aspectRatio:layout ? layout.width+'/'+layout.height : '1/1.31'}}>
+            {svg ? <Page svg={svg}/> : <div className="skeleton"/>}
+          </div>
+          <div className="folio">{i+1}</div>
+        </article>
+      })}
+    </div>
+  </div>
+}
