@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     audiveris_cli_path: Path | None = None
     tesseract_cli_path: Path | None = None
     homr_python_path: Path | None = None
+    rate_limit_per_minute: PositiveInt = 120
+    rate_limit_burst: PositiveInt = 40
     api_key: SecretStr = SecretStr("")
     webhook_secret: SecretStr = SecretStr("")
     cors_origins: str = "http://localhost:5173"

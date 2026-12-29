@@ -14,6 +14,7 @@ class JobStatus(StrEnum):
     QUEUED = "queued"
     RUNNING = "running"
     COMPLETED = "completed"
+    COMPLETED_WITH_WARNINGS = "completed_with_warnings"
     FAILED = "failed"
     CANCELLED = "cancelled"
 
@@ -71,6 +72,7 @@ class ProgressEvent(Model):
     seq_id: PositiveInt | None = None
     job_id: str
     status: JobStatus
+    stage: str = ""
     progress: int = Field(ge=0, le=100)
     message: Text = ""
     error: StructuredError | None = None

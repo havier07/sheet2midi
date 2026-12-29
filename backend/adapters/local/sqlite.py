@@ -40,22 +40,52 @@ class SQLiteJobStore(_Database):
             content_hash TEXT PRIMARY KEY, job_id TEXT UNIQUE NOT NULL
             REFERENCES jobs(job_id) ON DELETE CASCADE
         )""",
+        """CREATE TABLE IF NOT EXISTS request_keys (
+            key TEXT PRIMARY KEY, content_hash TEXT REFERENCES job_cache(content_hash)
+            ON DELETE CASCADE
+        )""",
     )
 
-    def create_or_get(self, content_hash: str) -> tuple[Job, bool]:
+    def create_or_get(self, content_hash: str, key: str | None = None) -> tuple[Job, bool]:
         with self._connection(write=True) as db:
+            if key:
+                prior = db.execute("SELECT content_hash FROM request_keys WHERE key=?", (key,)).fetchone()
+                if prior and prior[0] != content_hash:
+                    raise ValueError("Idempotency-Key conflict")
             row = db.execute(
                 "SELECT payload FROM job_cache JOIN jobs USING(job_id) WHERE content_hash=?",
                 (content_hash,),
             ).fetchone()
             if row:
+                if key:
+                    db.execute("INSERT OR IGNORE INTO request_keys VALUES (?, ?)", (key, content_hash))
                 return Job.model_validate_json(row[0]), False
             job = Job(job_id=uuid4().hex, content_hash=content_hash,
                       updated_at=datetime.now(timezone.utc))
             db.execute("INSERT INTO jobs VALUES (?, ?, ?)",
                        (job.job_id, job.status, job.model_dump_json()))
             db.execute("INSERT INTO job_cache VALUES (?, ?)", (content_hash, job.job_id))
+            if key:
+                db.execute("INSERT INTO request_keys VALUES (?, ?)", (key, content_hash))
             return job, True
+
+    def invalidate_missing(self, root: Path):
+        with self._connection(write=True) as db:
+            for (jid,) in db.execute("SELECT job_id FROM job_cache").fetchall():
+                if not all((root / jid / name).is_file() for name in
+                           ("output.mid", "output_strict.mid", "sync_map.json", "output.mei", "clean.mxl", "timeline.json")):
+                    db.execute("DELETE FROM job_cache WHERE job_id=?", (jid,))
+
+    def advance(self, event: ProgressEvent) -> bool:
+        """Serialize cancellation, progress and completion in the same WAL transaction."""
+        with self._connection(write=True) as db:
+            row = db.execute("SELECT payload FROM jobs WHERE job_id=?", (event.job_id,)).fetchone()
+            job = Job.model_validate_json(row[0])
+            if job.status not in (JobStatus.RUNNING, JobStatus.QUEUED):
+                return False
+            self._transition(db, job, event.status, event.error)
+            SQLiteEventBus.append(db, event)
+            return True
 
     def get(self, job_id: str) -> Job | None:
         with self._connection() as db:
@@ -92,7 +122,10 @@ class SQLiteJobStore(_Database):
             rows = db.execute("SELECT payload FROM jobs WHERE status IN (?, ?)",
                               (JobStatus.QUEUED, JobStatus.RUNNING)).fetchall()
             for (payload,) in rows:
-                self._transition(db, Job.model_validate_json(payload), JobStatus.FAILED, None)
+                job = self._transition(db, Job.model_validate_json(payload), JobStatus.FAILED, None)
+                if db.execute("SELECT 1 FROM sqlite_master WHERE name='job_events'").fetchone():
+                    SQLiteEventBus.append(db, ProgressEvent(job_id=job.job_id, status=job.status,
+                        stage="FAILED", progress=100, message="Máy chủ đã khởi động lại."))
             return len(rows)
 
 
@@ -107,9 +140,13 @@ class SQLiteEventBus(_Database):
 
     def publish(self, event: ProgressEvent) -> int:
         with self._connection(write=True) as db:
-            cursor = db.execute("INSERT INTO job_events(job_id, payload) VALUES (?, ?)",
-                                (event.job_id, event.model_dump_json(exclude={"seq_id"})))
-            return cursor.lastrowid
+            return self.append(db, event)
+
+    @staticmethod
+    def append(db, event: ProgressEvent) -> int:
+        cursor = db.execute("INSERT INTO job_events(job_id, payload) VALUES (?, ?)",
+                            (event.job_id, event.model_dump_json(exclude={"seq_id"})))
+        return cursor.lastrowid
 
     def read(self, job_id: str, after_id: int = 0, limit: int = 100) -> list[ProgressEvent]:
         if after_id < 0 or limit < 1:

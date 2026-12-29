@@ -1,4 +1,5 @@
 """Compile a local symbolic score, validating the staged bytes before publication."""
+import json
 from collections import Counter
 from dataclasses import dataclass, replace
 from fractions import Fraction as Q
@@ -11,7 +12,7 @@ from backend.core.schemas import (StructuredError, SyncEvent, SyncLyric, SyncMap
                                   SyncNote, VisualSegment)
 from ._mei_bridge import Bridge, build_bridge
 from .ingestion import ingest
-from .midi_writer import MidiWriter, WrittenMidi, encode_smf, read_smf, verify_smf
+from .midi_writer import _tick, MidiWriter, WrittenMidi, encode_smf, read_smf, verify_smf
 from .realizer import CompilerConfig, ScoreRealizer
 from .sanitizer import DeterministicSanitizer
 from .unfolder import ScoreUnfolder, _read_part
@@ -144,6 +145,27 @@ def verify_sync(midi: bytes | Path, sync: SyncMapRoot) -> Q:
     return error
 
 
+def _player_timeline(timeline, perf, smf):
+    """Preserve empty bars, repeat passes, rehearsal marks and caesura gaps for the web player."""
+    labels = {}
+    for part in timeline.root.findall("part"):
+        for i, measure in enumerate(part.findall("measure")):
+            for mark in measure.findall("direction/direction-type/rehearsal"):
+                if (label := (mark.text or "").strip()):
+                    labels.setdefault(i, {})[label] = None
+    return {
+        "bars": [{"tick": _tick(perf, m.onset_q), "number": m.number,
+                  "pass": m.repeat_pass, "marks": list(labels.get(m.measure_seq_idx, ()))}
+                 for m in timeline.measures],
+        "end": _tick(perf, timeline.duration_q),
+        "gaps": [[g.start_tick, g.end_tick] for g in perf.caesura_gaps],
+        "time_signatures": [{"tick": e.tick, "beats": e.data[0], "unit": 2 ** e.data[1]}
+                            for e in smf.tracks[0] if e.meta == 0x58],
+        "stems": [next((e.string for e in track if e.meta == 3), f"Track {i}")
+                  for i, track in enumerate(smf.tracks[1:], 1)],
+    }
+
+
 class DeterministicMidiCompiler:
     def __init__(self, config: CompilerConfig | None = None):
         self.config = config or CompilerConfig()
@@ -155,6 +177,10 @@ class DeterministicMidiCompiler:
         if isinstance(raw, StructuredError):
             raise ValueError(f"{raw.code.value}: {raw.message}")
         clean = DeterministicSanitizer().sanitize(raw)
+        return self.compile_clean(clean, out_dir, score_version=score_version)
+
+    def compile_clean(self, clean: bytes, out_dir: Path | str, *, score_version=1, player=False) -> Compilation:
+        """Compile MusicXML already validated by the job sanitizer."""
         bridge = build_bridge(clean)
         score = ScoreUnfolder().unfold(clean, mei_ids=bridge.mei_ids, mei_syl_ids=bridge.mei_syl_ids)
         names = {p.get("id"): p.findtext("part-name") or p.get("id")
@@ -186,6 +212,10 @@ class DeterministicMidiCompiler:
             saved = SyncMapRoot.model_validate_json(metadata.read_bytes())
             error = verify_sync(stage / "output.mid", saved)
             verify_smf(stage / "output_strict.mid", strict.notes)
+            if player:
+                timeline = _player_timeline(score, perf, output.score)
+                (stage / "timeline.json").write_text(json.dumps(timeline, ensure_ascii=False), encoding="utf-8")
+                (stage / "timeline.json").replace(out / "timeline.json")
             destination = out / "stems"
             destination.mkdir(exist_ok=True)
             obsolete = _obsolete_stems(out, output.stems)

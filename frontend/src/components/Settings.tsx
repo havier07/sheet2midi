@@ -16,10 +16,6 @@ export default function Settings({engine,clock,close}: {
   }
   return <section className="settings popup" role="dialog" aria-label="Tùy chỉnh">
     <div className="row"><h2>Tùy chỉnh</h2><button title="Đóng" onClick={close}><X/></button></div>
-    <div className="row">Âm lượng
-      <input type="range" aria-label="Âm lượng" value={mix.volume} min={0} max={1} step={.01}
-        onChange={e=>engine.configure({volume:+e.target.value})}/>
-      <output>{Math.round(100*mix.volume)}%</output></div>
     <div className="row">Chuyển tông
       <div className="counter">
         <button title="Giảm bán cung" disabled={mix.transpose<=-12} onClick={()=>engine.configure({transpose:mix.transpose-1})}><Minus/></button>

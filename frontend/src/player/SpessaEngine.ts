@@ -33,6 +33,7 @@ export class SpessaEngine {
   private core?: typeof import('./audioRuntime')
   private loading?: Promise<void>
   private disposed = false
+  private playRequest = 0
   private position = 0
   private countUntil = 0
   private clickIndex = 0
@@ -42,15 +43,17 @@ export class SpessaEngine {
   private loadingSong = false
   playing = false
   mix: Mix
-  constructor(readonly score: Score, private notify: () => void, private font: SoundFontProvider = localFont) {
-    this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:.8,
+  constructor(readonly score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
+    this.ctx=unlocked
+    this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:1.8,
       metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
   }
   get counting() { return !!this.countUntil }
   get start() { return this.mix.loop ? this.score.timing.bars[this.mix.a].ms : 0 }
 
-  // Only called synchronously from a click or key press, before any await.
+  // The upload dialog can also supply a context resumed by the conversion click.
   async playFromGesture() {
+    const request = ++this.playRequest
     const ctx = this.ctx ??= new AudioContext({latencyHint:'interactive'})
     const resume = ctx.resume()
     this.loading ??= this.initialize(ctx).catch(error => {
@@ -60,7 +63,7 @@ export class SpessaEngine {
       throw error
     })
     await Promise.all([resume, this.loading])
-    if (this.disposed) return
+    if (this.disposed || request!==this.playRequest) return
     if (this.position >= this.score.timing.duration) this.position = this.start
     this.playing = true
     const {count, speed, a, loop} = this.mix
@@ -84,10 +87,17 @@ export class SpessaEngine {
     if (this.disposed) return
     const synth = this.synth = new WorkletSynthesizer(ctx)
     this.output = ctx.createGain()
+    this.output.gain.value = this.mix.volume
     synth.connect(this.output)
+    const limiter = ctx.createDynamicsCompressor()
+    limiter.threshold.value = -3
+    limiter.knee.value = 0
+    limiter.ratio.value = 20
+    limiter.attack.value = .001
+    limiter.release.value = .08
     this.meter = ctx.createAnalyser()
     this.meter.fftSize = this.samples.length
-    this.output.connect(this.meter).connect(ctx.destination)
+    this.output.connect(limiter).connect(this.meter).connect(ctx.destination)
     await Promise.all([synth.isReady, synth.soundBankManager.addSoundBank(bank.slice(0), 'local')])
     if (this.disposed) return
     const seq = this.seq = new Sequencer(synth, {skipToFirstNoteOn:false})
@@ -188,6 +198,7 @@ export class SpessaEngine {
     return {ctx, ms, playing:this.playing}
   }
   pause() {
+    this.playRequest++
     if (this.playing && !this.counting) this.position = this.read().ms
     this.playing = false
     this.seq?.pause()
@@ -211,6 +222,7 @@ export class SpessaEngine {
     const old = this.mix
     this.mix = {...old,...changes}
     this.mix.speed = clamp(this.mix.speed,.25,2)
+    this.mix.volume = clamp(this.mix.volume,0,2.5)
     this.mix.transpose = clamp(Math.round(this.mix.transpose),-12,12)
     if (old.loop !== this.mix.loop || (this.mix.loop && (old.a !== this.mix.a || old.b !== this.mix.b))) {
       if (this.counting) this.pause()

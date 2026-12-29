@@ -5,14 +5,22 @@ import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   plugins: [react(), {
-    name: 'verovio-static-module',
+    name: 'static-music-modules',
     configureServer(server) {
-      // Bypass dev JS transforms for the precompiled 8 MB Emscripten module.
-      const file = fileURLToPath(new URL('./node_modules/verovio/dist/verovio-module.mjs',import.meta.url))
-      server.middlewares.use('/verovio-runtime.mjs', (_req, res) => {
-        res.setHeader('Content-Type','text/javascript')
-        createReadStream(file).on('error', () => { res.statusCode=500; res.end() }).pipe(res)
-      })
+      // Vite dev rejects JS imports from public. Serve only the known modules
+      // unchanged, including alphaTab's relative worker and AudioWorklet URLs.
+      function serve(path:string,source:string) {
+        const file = fileURLToPath(new URL(source,import.meta.url))
+        server.middlewares.use(path, (_req, res) => {
+          res.setHeader('Content-Type','text/javascript')
+          createReadStream(file).on('error', () => { res.statusCode=500; res.end() }).pipe(res)
+        })
+      }
+      serve('/verovio-runtime.mjs','./node_modules/verovio/dist/verovio-module.mjs')
+      for (const suffix of ['', '.core', '.worker', '.worklet']) {
+        const path='/alphatab/alphaTab'+suffix+'.min.mjs'
+        serve(path,'./public'+path)
+      }
     },
   }],
   server: {

@@ -67,6 +67,7 @@ export class AudioClockMaster {
   private changed = false
   private offset = 0
   private listeners = new Set<() => void>()
+  private frames = new Set<(ms:number) => void>()
   focus?: string
   time = 0
   get offsetMs() { return this.offset }
@@ -106,6 +107,10 @@ export class AudioClockMaster {
     this.listeners.add(fn)
     return () => { this.listeners.delete(fn) }
   }
+  onFrame(fn: (ms:number) => void) {
+    this.frames.add(fn)
+    return () => { this.frames.delete(fn) }
+  }
   private add = (m: Mark) => {
     this.counts.set(m.id, (this.counts.get(m.id) ?? 0) + 1)
     this.colors.set(m.id, m.color)
@@ -134,6 +139,7 @@ export class AudioClockMaster {
       this.notes.advance(t, this.add, this.remove)
       this.lyrics.advance(t, this.add, this.remove)
     }
+    if (reset || t !== this.previous) this.frames.forEach(fn => fn(t))
     this.previous = t
     if (this.changed) {
       this.changed = false

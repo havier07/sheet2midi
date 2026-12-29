@@ -31,6 +31,9 @@ def study(cycles=2):
         if i == 0:
             data = attributes(div=2, more=PIANO) + '<sound tempo="88"/>'
         if i % 4 == 0:
+            label = ("Intro", "A", "Chorus", "B")[i // 4 % 4]
+            data += (f'<direction placement="above"><direction-type><rehearsal>{label}</rehearsal>'
+                     '</direction-type><staff>1</staff></direction>')
             dynamic = ("p", "mp", "mf", "p")[i // 4 % 4]
             data += (f'<direction placement="below"><direction-type><dynamics><{dynamic}/>'
                      '</dynamics></direction-type><staff>1</staff></direction>')
@@ -55,9 +58,16 @@ def build(key, xml):
     timeline = ScoreUnfolder().unfold(clean)
     perf = ScoreRealizer().realize(timeline)
     smf = read_smf(dest / "output.mid")
+    labels = {}
+    for part in timeline.root.findall("part"):
+        for i, measure in enumerate(part.findall("measure")):
+            for mark in measure.findall("direction/direction-type/rehearsal"):
+                if (label := (mark.text or "").strip()):
+                    labels.setdefault(i, {})[label] = None
     meta = {
         "bars": [{"tick": _tick(perf, m.onset_q), "number": m.number,
-                  "pass": m.repeat_pass} for m in timeline.measures],
+                  "pass": m.repeat_pass, "marks": list(labels.get(m.measure_seq_idx, ()))}
+                 for m in timeline.measures],
         "end": _tick(perf, timeline.duration_q),
         "gaps": [[g.start_tick, g.end_tick] for g in perf.caesura_gaps],
         "time_signatures": [{"tick": e.tick, "beats": e.data[0], "unit": 2 ** e.data[1]}

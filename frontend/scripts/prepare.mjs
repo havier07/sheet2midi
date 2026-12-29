@@ -1,5 +1,17 @@
-import { existsSync, statSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+
+// Keep the vendor module, its relative worker/worklet URLs and notices intact.
+const alpha = 'node_modules/@coderline/alphatab'
+mkdirSync('public/alphatab', {recursive:true})
+for (const suffix of ['', '.core', '.worker', '.worklet']) {
+  const file = 'alphaTab' + suffix + '.min.mjs'
+  copyFileSync(alpha + '/dist/' + file, 'public/alphatab/' + file)
+}
+copyFileSync(alpha + '/LICENSE', 'public/alphatab/LICENSE.txt')
+cpSync(alpha + '/dist/font', 'public/alphatab/font', {recursive:true})
+for (const file of ['default.sf3','default-README.md','default-LICENSE.txt'])
+  copyFileSync(alpha + '/dist/soundfont/' + file, 'public/alphatab/' + file)
 
 const python = process.platform === 'win32' ? '../.venv/Scripts/python.exe' : '../.venv/bin/python'
 const source = 'scripts/sandbox.py'

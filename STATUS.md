@@ -1,4 +1,60 @@
-# Sheet2Midi · S2A
+# Sheet2Midi · S3
+
+**Đạt gate S3 local trên Windows ngày 29/12/2026.** Chạy `scripts/dev.ps1`, mở http://localhost:5173 và chọn nút Nhập bản nhạc ở cạnh danh sách bài. Có thể thả trực tiếp tệp vào cửa sổ, sắp trang rồi bấm Chuyển đổi. Khi hoàn tất, trình phát mở bản nhạc và tự phát nếu trình duyệt đã cho phép âm thanh.
+
+## Kết quả xác minh
+
+| Lệnh | Kết quả |
+| --- | --- |
+| `.venv/Scripts/pytest.exe tests/test_s3_api_sse.py -q --tb=short` | 8/8 qua trong 7,16 giây. Đã thử g06 đóng MXL tên tiếng Việt, token đúng job, 7 sự kiện, hai loại cursor, cache, xung đột khóa, ETag 304, tải artifact và stem, chặn vượt thư mục, hủy, SSRF, HMAC, retry, hạn mức và phục hồi |
+| `.venv/Scripts/pytest.exe -q --tb=short` | 231/231 qua trong 22,33 giây. Có cảnh báo Starlette về TestClient dùng httpx |
+| `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s3-g06` | 7 sự kiện MIDI, PPQN 960, sai lệch lớn nhất 0 ms |
+| `npm.cmd run build` trong frontend | TypeScript strict và Vite qua, 2.276 module, Vite 10,05 giây |
+| `node --test tests/player.test.mjs tests/s3.sdk.mjs` | 10/10 qua. Giả lập 3 lần đứt SSE, đọc bù, polling ETag và 304, If-Match và DELETE. Node cảnh báo localStorage |
+| `node tests/s3.browser.mjs` sau CLI và khởi động dev | Chrome thật chạy headless, gọi API qua proxy Vite. Đã kéo bốn ảnh từ 1–2–3–4 thành 2–3–1–4, tải Bản nhạc g06.mxl, thấy log 0–15–35–55–70–85–100%, tự phát, thanh thời gian chạy và nốt SVG sáng. Kiểm tra log bằng MutationObserver để giữ kết quả khi hộp thoại tự đóng |
+| `npm.cmd run test:s2b` | Qua. Embed phát, dừng, tua, đổi bài. Roll đạt 60,00 FPS với g04, 60,01 với g06 và 60,04 với 13.440 sự kiện |
+
+Header dùng `position:relative` và `z-index:1000`. Piano Roll tạo lớp riêng ở 0. Chrome 1280 × 720 và 390 × 640 xác nhận điểm nằm trong phần menu giao Rehearsal Bar và điểm cách đáy menu 5 px đều nhận thao tác trên menu sau khi kéo Roll lên.
+
+## Vận hành và phạm vi
+
+- `backend.api.main:app` và `backend.main:app` dùng chung ứng dụng. Một tiến trình API khởi tạo pool spawn trong lifespan, phục hồi queued/running thành failed và dọn cache thiếu artifact sau TTL. SQLite ghi trạng thái và sự kiện cùng giao dịch. Hủy có hiệu lực ngay trong DB, worker dừng ở ranh giới chặng và bỏ đầu ra nếu bị hủy khi biên dịch. MuseScore dùng proc_guard trong worker. DELETE sau khi kết thúc giữ kết quả.
+- API nhận multipart `file` hoặc `files[]`, tùy chọn JSON, Idempotency-Key và webhook_url. Hash bao gồm thứ tự, độ dài từng trang và tùy chọn. Token SSE giới hạn theo job trong 900 giây, khóa ký ngẫu nhiên đổi sau khi khởi động lại. Mặc định RATE_LIMIT_BURST=40, RATE_LIMIT_PER_MINUTE=120. Đặt API_KEY khi cần xác thực. Cấu hình WEBHOOK_SECRET trước khi dùng callback. Kết nối ghim IP đã duyệt, giữ tên TLS, không chuyển hướng, ký HMAC-SHA256 trên body, thử lại tối đa 3 lần. Kiểm thử thay kết nối HTTP bằng mô phỏng, chưa gửi ra dịch vụ ngoài.
+- Worker biên dịch MusicXML đã kiểm định một lần và xuất thêm timeline.json để bảo toàn ô trống, lượt lặp, khoảng nghỉ, mốc tập và tên stem. Trình phát dùng AudioContext mở từ thao tác Chuyển đổi. Đã kiểm tra trạng thái phát và hình ảnh, chưa đo loa thật.
+- PDF và ảnh giữ thứ tự cùng manual_corners tới hook S4, trả E303 khi chưa có engine. Guitar Pro vẫn dùng alphaTab ở trình duyệt. MuseScore cần CLI cục bộ. SDK có patchScore gửi If-Match, backend HITL thuộc S5A. Phần dưới ghi lại lịch sử các giai đoạn trước.
+
+# Sheet2Midi · S2B
+
+**Đạt gate S2B trên sandbox Windows ngày 29/12/2026.** Theo yêu cầu hiện tại, S2B gồm Piano Roll, mốc tập, Guitar Pro, chế độ nhúng và âm lượng tổng. [PLAN.md](PLAN.md) vẫn dùng cách chia cũ. Không sửa backend, schema 2.1 hoặc tệp golden.
+
+## Kết quả S2B
+
+**Chỉnh menu Bản nhạc ngày 29/12/2026.** Header và menu dùng z-index 50, lớp thả tệp dùng 60. Danh sách có nền đặc, viền, bóng và cuộn dọc tối đa 60vh. `npm.cmd run build` qua. Chrome ở 1280 × 720 và 390 × 640 xác nhận menu nhận thao tác trên cả Rehearsal Bar và Piano Roll khi kéo khung lên cao, cuộn được và chọn được bài cuối.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `npm.cmd run build` trong `frontend` | TypeScript strict và Vite 6.4.6 qua, 2.274 module, mã thoát 0. Lần cuối Vite mất 9,03 giây |
+| `npm.cmd run test:player` | 9/9 qua, gồm cây khoảng 12.001 nốt, thời điểm nhảy, kênh tuyệt đối và cập nhật khung hình. Node 26.14.0 cảnh báo CLI không có localStorage |
+| `npm.cmd run test:s2b` sau build | Qua với Chrome headless và Playwright, không có lỗi console hoặc ngoại lệ trang. Đã kiểm tra kéo chia khung, ẩn/hiện, zoom, Solo Ch10, bấm nốt trên cả hai khung, kéo tua, nhảy Chorus, đổi lời g03 và Canvas 2D dự phòng |
+| `.\.venv\Scripts\pytest.exe --tb=short` | 223/223 qua trong 12,93 giây |
+| `.\.venv\Scripts\python.exe -m backend.pipeline.cli tests/golden/g04.musicxml --out tmp_out/s2b-g04` và tương tự cho g06 | 3 và 7 sự kiện, PPQN 960, sai lệch khứ hồi MIDI–JSON đều 0 ms |
+| Máy chủ Vite dev | Worker chạy, alphaTab phát tệp GP, mở `/embed?job_id=g06`, 0 lỗi và 0 cảnh báo console. Kiểm tra bố cục ở các chiều rộng 320–1.440 px |
+
+### Piano Roll và âm thanh
+
+- Chrome 1280 × 800, đo bằng thông báo sau mỗi lần worker vẽ trong khoảng 2,35 giây sau khởi động. Lần cuối g04 **60,02 FPS**, g06 **59,96 FPS**, mẫu tải **13.440 sự kiện 60,04 FPS**. g06 chỉ dài 1 giây nên chạy ở 0,25×. Mẫu tải nhân 7 luồng sự kiện và ô nhịp của bài 160 ô, giữ MIDI gốc làm đồng hồ. Đây là phép đo kết xuất trên máy thử. Một lần chạy đầu g06 đạt 45,54 FPS. Hai lần chạy đầy đủ cuối đều gần 60 FPS.
+- `AudioClockMaster` phát thời gian đã bù trễ cho Roll. Worker dùng cây khoảng theo phím, lọc theo kênh tuyệt đối, chỉ giữ khung mới nhất khi bận. Cuộn hoặc kéo bàn phím để dịch vùng cao độ. Bấm thanh nốt, nốt trên giấy hoặc lời để tới đầu âm. Kéo trên Roll hoặc thanh thời gian để tua liên tục. Kiểm thử đối chiếu thanh thời gian trong 1 ms và ID nốt sáng.
+- Mốc thật lấy từ `<rehearsal>` theo từng lượt ô nhịp trong `timeline.json`. Bài tập có Intro, A, Chorus và B. Đã nhảy Chorus đầu tới 21.818,176 ms. g04 và g06 mỗi bài có một ô và không ghi dấu tập nên dùng thời điểm bắt đầu nốt. Với nhiều ô thiếu dấu, dùng số ô.
+- SpessaSynth và máy đếm nhịp qua GainNode 1,8 → DynamicsCompressorNode (−3 dB, 20:1) → AnalyserNode → loa. Đã kiểm tra giá trị mặc định 180% và hai đầu 0%/250% qua Web Audio. WAV vẫn xuất bản gốc. Chưa đo tín hiệu tại loa hay tai nghe Bluetooth thật.
+
+### Guitar Pro và iframe
+
+- Kéo thả hoặc chọn tệp bằng nút Guitar Pro. alphaTab 1.10.0 và AlphaSynth dùng mô-đun, font và SoundFont cục bộ từ gói npm, giữ credit và MPL-2.0. Đã mở SVG và phát các bài tập tự tạo ở cả năm đuôi, không có yêu cầu tải tệp lên. Test mặc định tạo `.gp` bằng Gp7Exporter. Lần kiểm tra này còn đặt `GP_FIXTURES=../tmp_out/s2b-tools` để đọc `test.gp3`, `test.gp4`, `test.gp5` do PyGuitarPro tạo và `test.gpx` dạng BCFS chứa GPIF. Các tệp thử bổ sung không đưa vào Git.
+- Mở `/embed?job_id=g04` hoặc dùng `<iframe src="http://localhost:5173/embed?job_id=g04" allow="autoplay"></iframe>`. Trang cha gửi qua `iframe.contentWindow.postMessage(message, playerOrigin)` với đúng origin của trình phát. Nếu trình duyệt chặn tự phát, cần tương tác người dùng. Chỉ nhận từ `window.parent` đúng origin lấy từ referrer hoặc tham số `parent_origin` khi trang cha ẩn referrer.
+- Chờ `ready` rồi gửi `{type:'play'}`, `{type:'pause'}`, `{type:'seek', ms:12345}` hoặc `{type:'loadJob', job_id:'g06'}`. Phản hồi có `source:'sheet2midi'`, `type`, `job_id`. Sự kiện `progress` gửi khi thay đổi, tối đa khoảng 10 lần/giây, gồm `ms`, `duration_ms`, `playing`. Có `waiting` khi thiếu ID và `error` kèm `message`. Đã thử trang cha khác cổng 4174 → 4173 và từ chối ID chứa đường dẫn.
+- Các mã sandbox dùng tệp cục bộ. ID khác đọc `sync_map.json`, `output.mei`, `output.mid` từ `/api/v1/jobs/{id}/artifacts/`. Backend chưa có route job nên đã kiểm tra nhánh này bằng phản hồi mô phỏng. Khi thiếu timeline phụ, ô nhịp suy ra từ sync_map và MEI, có thể thiếu ô trống hoặc khoảng ngắt caesura trong lưới. Thời điểm nốt vẫn theo sync_map.
+
+## Mốc S2A
 
 **Đạt gate S2A trong sandbox ngày 29/12/2026.** Phạm vi theo yêu cầu hiện tại là Clean Sheet, AudioWorklet, đồng hồ và Karaoke. [PLAN.md](PLAN.md) vẫn dùng thứ tự cũ. Không thay đổi mã backend, schema 2.1 hoặc mẫu golden.
 

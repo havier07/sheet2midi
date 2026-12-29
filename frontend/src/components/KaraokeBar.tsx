@@ -24,7 +24,7 @@ function phrases(sync: SyncMap, role: string) {
   return lines
 }
 
-export default function KaraokeBar({sync,clock}: {sync: SyncMap; clock: AudioClockMaster}) {
+export default function KaraokeBar({sync,clock,seek}: {sync: SyncMap; clock: AudioClockMaster; seek:(ms:number)=>void}) {
   const layers = useMemo(() => [...new Set(sync.lyrics.map(l => l.line_role))], [sync])
   const [role, setRole] = useState(layers.includes('primary') ? 'primary' : layers[0])
   const lines = useMemo(() => phrases(sync,role), [sync, role])
@@ -35,8 +35,10 @@ export default function KaraokeBar({sync,clock}: {sync: SyncMap; clock: AudioClo
   if (!line) return null
   function words(row: Lyric[]) {
     return <div dir={rtl(row[0].text) ? 'rtl':'auto'}>{row.map(l =>
-      <bdi key={l.event_idx + l.mei_syl_id} className={clock.singing.has(l) ? 'sung':''}>
-        {l.furigana ? <ruby>{l.text}<rt>{l.furigana}</rt></ruby> : l.text}{' '}
+      <bdi key={l.event_idx + l.mei_syl_id}>
+        <button className={clock.singing.has(l) ? 'sung':''} onClick={()=>seek(l.start_ms)}>
+          {l.furigana ? <ruby>{l.text}<rt>{l.furigana}</rt></ruby> : l.text}
+        </button>{' '}
       </bdi>)}</div>
   }
   return <aside className="karaoke">

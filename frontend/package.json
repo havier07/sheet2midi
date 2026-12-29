@@ -9,9 +9,12 @@
     "preview": "vite preview",
     "predev": "node scripts/prepare.mjs",
     "prebuild": "node scripts/prepare.mjs",
-    "sandbox": "node scripts/prepare.mjs --force"
+    "sandbox": "node scripts/prepare.mjs --force",
+    "test:player": "node --test tests/player.test.mjs",
+    "test:s2b": "node tests/s2b.browser.mjs"
   },
   "dependencies": {
+    "@coderline/alphatab": "^1.10.0",
     "@fontsource/noto-sans": "^6.0.1",
     "@fontsource/noto-sans-arabic": "^6.0.0",
     "@fontsource/noto-sans-devanagari": "^6.0.0",
@@ -33,6 +36,7 @@
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "playwright-core": "^1.66.1",
     "typescript": "~5.9.3",
     "vite": "^6.4.0"
   }

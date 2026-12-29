@@ -1,0 +1,108 @@
+export interface Submission {
+  job_id:string
+  sse_url:string
+  status_url:string
+  cache_hit:boolean
+}
+export interface Progress {
+  job_id:string
+  seq_id?:number
+  status:'queued'|'running'|'completed'|'completed_with_warnings'|'failed'|'cancelled'
+  stage:string
+  progress:number
+  message:string
+  error?:{code:string;message:string}
+}
+export interface JobOptions {
+  idempotencyKey?:string
+  manual_corners?:unknown
+  compiler_options?:Record<string,unknown>
+  webhook_url?:string
+  signal?:AbortSignal
+}
+
+export class Sheet2MidiClient {
+  readonly baseUrl:string
+  readonly apiKey:string
+  constructor(baseUrl='', apiKey='') {
+    this.baseUrl=baseUrl.replace(/\/$/,'')
+    this.apiKey=apiKey
+  }
+
+  private async request(path:string, init:RequestInit={}) {
+    const headers=new Headers(init.headers)
+    if(this.apiKey) headers.set('X-API-Key',this.apiKey)
+    const res=await fetch(this.baseUrl+path,{...init,headers})
+    if(!res.ok && res.status!==304) {
+      const detail=(await res.json().catch(()=>null))?.detail
+      throw new Error(detail?.code ? detail.code+' · '+detail.message :
+        res.status+' · '+(typeof detail==='string'?detail:res.statusText))
+    }
+    return res
+  }
+
+  async submitJob(files:File|File[], options:JobOptions={}):Promise<Submission> {
+    const body=new FormData()
+    if(Array.isArray(files)) files.forEach(file=>body.append('files[]',file))
+    else body.append('file',files)
+    for(const key of ['manual_corners','compiler_options'] as const)
+      if(options[key]!==undefined) body.append(key,JSON.stringify(options[key]))
+    if(options.webhook_url) body.append('webhook_url',options.webhook_url)
+    const headers=options.idempotencyKey ? {'Idempotency-Key':options.idempotencyKey} : undefined
+    return (await this.request('/api/v1/jobs',{method:'POST',body,headers,signal:options.signal})).json()
+  }
+
+  subscribeProgress(job:Submission, next:(event:Progress)=>void, fail:(error:Error)=>void=()=>{}) {
+    const controller=new AbortController()
+    let source:EventSource|undefined, timer:ReturnType<typeof setTimeout>|undefined
+    let errors=0, etag='', last=0
+    function close() {
+      controller.abort()
+      source?.close()
+      clearTimeout(timer)
+    }
+    function receive(event:Progress) {
+      if(controller.signal.aborted || (event.seq_id && event.seq_id<=last)) return
+      last=event.seq_id??last
+      next(event)
+      if(!['queued','running'].includes(event.status)) close()
+    }
+    const poll=async()=>{
+      try {
+        const res=await this.request(job.status_url,{signal:controller.signal,
+          headers:etag?{'If-None-Match':etag}:{}})
+        if(res.status!==304) {
+          etag=res.headers.get('etag')??''
+          receive(await res.json())
+        }
+        if(!controller.signal.aborted) timer=setTimeout(poll,1500)
+      } catch(e) {
+        if(!controller.signal.aborted) {close();fail(e as Error)}
+      }
+    }
+    const connect=()=>{
+      if(typeof EventSource==='undefined' || errors>=3) {void poll();return}
+      const url=new URL(this.baseUrl+job.sse_url,globalThis.location?.href)
+      if(last) url.searchParams.set('after_id',String(last))
+      source=new EventSource(url)
+      source.onmessage=e=>receive(JSON.parse(e.data))
+      source.onerror=()=>{
+        source?.close()
+        if(!controller.signal.aborted) timer=setTimeout(connect,++errors*350)
+      }
+    }
+    connect()
+    return close
+  }
+
+  async cancelJob(id:string) {
+    return (await this.request('/api/v1/jobs/'+encodeURIComponent(id),{method:'DELETE'})).json()
+  }
+
+  async patchScore(id:string, version:number, changes:unknown) {
+    return (await this.request('/api/v1/jobs/'+encodeURIComponent(id)+'/score',{
+      method:'PATCH',headers:{'If-Match':String(version),'Content-Type':'application/json'},
+      body:JSON.stringify(changes)
+    })).json()
+  }
+}

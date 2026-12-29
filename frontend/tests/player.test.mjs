@@ -3,9 +3,49 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AudioClockMaster, compensated } from '../src/player/AudioClockMaster.ts'
 import { timing } from '../src/player/score.ts'
+import { geometry, jumps, lane, rollData, visible } from '../src/player/pianoRoll.ts'
 
 const read = (id, name='sync_map') => JSON.parse(readFileSync('public/sandbox/'+id+'/'+name+'.json','utf8'))
 const makeClock = sync => new AudioClockMaster(sync, [])
+
+test('Viewport retains sustained notes across 12,000 attacks and excludes both outside edges',()=>{
+  const notes=Array.from({length:12000},(_,i)=>({start_ms:i,end_ms:i+1}))
+  const held={start_ms:0,end_ms:12000}
+  const row=lane([held,...notes])
+  const actual=[]
+  visible(row,11991,11994,n=>actual.push(n))
+  assert.deepEqual(actual,[held,...notes.slice(11991,11994)])
+})
+
+test('Roll and score use identical time windows, marks, repeat visits and absolute channels',()=>{
+  function fixture(id) {
+    const sync=read(id)
+    return {sync,timing:timing(sync,read(id,'timeline')),tracks:[]}
+  }
+  const study=fixture('study')
+  assert.deepEqual(jumps(study).slice(0,3).map(m=>m.label),['Intro','A','Chorus'])
+  assert.equal(jumps(study)[2].ms,study.timing.bars[8].ms)
+  const flute=fixture('g04')
+  assert.deepEqual(jumps(flute).map(m=>m.ms),flute.sync.events.map(n=>n.start_ms))
+  const strings=fixture('g06')
+  const data=rollData(strings)
+  assert.ok(data.rows.some(l=>l.drum && l.notes[0].channel===9))
+  assert.ok(data.rows.some(l=>!l.drum && l.notes[0].channel===16))
+  const g=geometry(data,{width:1048,height:200,pan:0,zoomX:2,zoomY:1})
+  assert.equal(g.leftAt(0),0)
+  assert.equal(g.leftAt(1000),500)
+  assert.equal((750-g.leftAt(1000))*g.scale,500)
+})
+
+test('Frame listeners advance within a single note, skip idle frames and detach',()=>{
+  const clock=makeClock(read('g04'))
+  const times=[]
+  const off=clock.onFrame(ms=>times.push(ms))
+  for (const ms of [0,16,16,32,4]) clock.update(ms)
+  off()
+  clock.update(50)
+  assert.deepEqual(times,[0,16,32,4])
+})
 
 test('Latency uses speaker fallback, offset and bounded compensation', () => {
   assert.equal(compensated(500,{outputLatency:0,baseLatency:.03},15),485)
