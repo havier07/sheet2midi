@@ -5,9 +5,11 @@ fastapi
 uvicorn[standard]
 aiosqlite
 lxml
-verovio
+verovio>=6.5.0
 partitura==1.9.1+s2m1
-converter21
+converter21==4.0.1
+# converter21's ABC metadata reader calls Metadata._convertValue (removed in 10).
+music21==9.9.2
 python-multipart
 pydantic-settings>=2
 pytest

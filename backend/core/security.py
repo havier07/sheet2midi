@@ -123,6 +123,8 @@ def detect_format(raw_bytes: bytes) -> str:
                 return "musicxml"
             if tag in ("mei", "meiCorpus"):
                 return "mei"
+            if tag == "museScore":
+                return "mscx"
         elif prefix.startswith(b"%abc") or (
             re.search(rb"(?m)^X:\s*\d+", prefix) and re.search(rb"(?m)^K:", prefix)
         ):
