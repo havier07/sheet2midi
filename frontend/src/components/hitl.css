@@ -1,0 +1,36 @@
+.hitl,.sourcePane {display:flex; flex:1; flex-direction:column; min-height:0; min-width:0}
+.hitl:focus {outline:none}
+.editPanes {display:flex; flex:1; min-height:0; gap:1px; background:#263247}
+.editPanes>.viewport {min-width:0}
+.sourcePane {background:#1b2538; border-right:1px solid var(--line)}
+.sourcePane>div:first-child {font-size:12px; color:var(--muted); padding:6px 16px}
+.sourceScroll {overflow:auto; flex:1; min-height:0; scrollbar-width:thin}
+.sourceScroll img {display:block; width:100%}
+.sourceBox {position:absolute; border:2px solid #e52b36; background:#e52b360b; pointer-events:none}
+.editBar {display:flex; align-items:center; flex-wrap:wrap; padding:5px 12px; gap:4px;
+  background:var(--chrome); border-bottom:1px solid var(--line); font-size:13px}
+.editBar strong,.editBar b {font-size:13px; font-weight:600}
+.editBar b {min-width:42px; color:var(--mint); text-align:center}
+.editBar span,.editBar small {margin-left:10px; color:var(--muted)}
+.editBar small {margin-left:auto; color:var(--mint); padding:0 10px; font-size:12px}
+.editBar input {color:inherit; border-radius:6px; border:1px solid var(--line); background:#263247;
+  padding:6px 10px; font:inherit; min-width:110px; flex:1; max-width:320px}
+.durations {display:flex; gap:1px; background:#1c273b; border-radius:8px}
+.editBar .issue {color:#ffca75}
+.hitl [role=alert] {background:#502d39; padding:5px 12px}
+.hitl .engraving :is(g.rest,g.mRest,g.syl,g.measure) {cursor:pointer}
+.hitl .engraving .edit-selected {outline:2px solid #008976; outline-offset:3px; border-radius:3px}
+@media(max-width:1060px) {.editScore span {display:none}}
+@media(max-width:760px) {
+  .editPanes {flex-direction:column}
+  .editBar {font-size:12px; gap:2px; padding:3px 6px}
+  .editBar button,.editBar select {min-width:26px; min-height:28px; padding:0 5px}
+  .editBar small {padding:0 2px}
+  .sourcePane {flex:.72}
+  .sourcePane>div:first-child {padding:3px 8px}
+  .editBar span {margin-left:3px}
+}
+@media(max-width:520px) {
+  .studio:has(.editScore) .openGp {display:none}
+  .studio:has(.editScore) .picker>button {max-width:29vw}
+}

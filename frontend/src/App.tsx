@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import HitlSplitEditor from './components/HitlSplitEditor'
 import JobProgressPanel from "./components/JobProgressPanel"
 import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
 import { printScore } from './printScore'
-import { FileUp, Check, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
+import { Pencil, FileUp, Check, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
@@ -97,10 +98,13 @@ function Player({id,select,openGp,openJob,loaded}:LibraryProps & {id:string}) {
   return <Studio score={score} select={select} openGp={openGp} openJob={openJob} loaded={loaded}/>
 }
 
-function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score}) {
+function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {score:Score}) {
+  const [score,setScore]=useState(initial)
+  const [editing,setEditing]=useState(false)
+  const [saving,setSaving]=useState(false)
   const [roll,showRoll]=useState(!!select)
   const [,refresh] = useState(0)
-  const engine = useMemo(()=>new SpessaEngine(score,()=>refresh(n=>n+1),localFont,loaded?.ctx),[score])
+  const engine = useMemo(()=>new SpessaEngine(initial,()=>refresh(n=>n+1),localFont,loaded?.ctx),[initial])
   const clock = useMemo(()=>new AudioClockMaster(score.sync,score.tracks),[score])
   const [zoom,setZoom] = useState(100)
   const [pages,setPages] = useState('')
@@ -161,8 +165,10 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
       if (peak.current) peak.current.value = engine.playing ? engine.level() : 0
       if (countdown.current) countdown.current.textContent = 'Đếm vào  '+(t/1000).toFixed(1)+' s'
     })
-    return ()=>{stop();engine.destroy()}
+    return stop
   },[engine,clock,score,duration])
+
+  useEffect(()=>()=>engine.destroy(),[engine])
 
   const started=useRef(false)
   useEffect(()=>{
@@ -247,6 +253,11 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
       </div>
       <button className="openJob" title="Nhập bản nhạc" onClick={openJob}><FileUp/></button>
       <button className="openGp" title="Mở hoặc thả tệp Guitar Pro" onClick={openGp}><Guitar/><span>Guitar Pro</span></button>
+      {loaded && !!score.meta.editor?.length && <button title="Sửa bản nhạc" className="editScore"
+        aria-pressed={editing} disabled={saving || loading} onClick={()=>{
+          if(!editing) engine.pause()
+          setEditing(!editing)
+        }}><Pencil/><span>Sửa</span></button>}
       <div className="zoom">
         <button title="Thu nhỏ" disabled={zoom<=60} onClick={()=>setZoom(zoom-10)}><Minus/></button>
         <button title="Khôi phục 100%" onClick={()=>setZoom(100)}>{zoom}%</button>
@@ -295,12 +306,21 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
         </section>}
       </div>
     </header>}
-    <CleanSheetView score={score} title={title} clock={clock} zoom={zoom}
-      report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>
-    {roll && <PianoRollCanvas engine={engine} clock={clock}/>}
+    {editing && loaded ? <HitlSplitEditor score={score} apiKey={loaded.key} saving={setSaving}
+      listen={(id,delta)=>engine.previewNote(id,delta)}
+      replace={async(next,id)=>{
+        try {await engine.replaceScore(next,id)}
+        finally {setScore(next)}
+      }}>
+      {(view,selection,edit)=><CleanSheetView score={view} title={title} clock={clock} zoom={zoom}
+        selection={selection} edit={edit} report={setSheet} pageChange={setPages}
+        pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
+    </HitlSplitEditor> : <CleanSheetView score={score} title={title} clock={clock} zoom={zoom}
+      report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
+    {roll && !editing && <PianoRollCanvas engine={engine} clock={clock}/>}
     {message && <Status text={message} loading={!error && message.startsWith('Đang')}/>}
     {engine.counting && <span className="status" ref={countdown}/>}
-    {karaoke && <KaraokeBar clock={clock} sync={score.sync} seek={ms=>engine.seek(ms)}/>}
+    {karaoke && !editing && <KaraokeBar clock={clock} sync={score.sync} seek={ms=>engine.seek(ms)}/>}
     <footer>
       <div className="controls">
         <button title="Về đầu" onClick={()=>engine.seek(engine.start)}><SkipBack fill="currentColor"/></button>
@@ -327,9 +347,9 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
           onChange={e=>engine.configure({speed:+e.target.value})}>
           {[.25,.5,.75,.9,1,1.1,1.25,1.5,1.75,2].map(n=><option key={n} value={n}>{n}×</option>)}
         </select><ChevronDown size={14}/></label>
-        <button title="Piano Roll" aria-pressed={roll} onClick={()=>showRoll(!roll)}><Piano/><span>Piano Roll</span></button>
+        <button title="Piano Roll" disabled={editing} aria-pressed={roll} onClick={()=>showRoll(!roll)}><Piano/><span>Piano Roll</span></button>
         <button title={score.sync.lyrics.length?'Karaoke':'Bản nhạc không có lời'} aria-pressed={karaoke}
-          disabled={!score.sync.lyrics.length} onClick={()=>setKaraoke(!karaoke)}><MicVocal/><span>Karaoke</span></button>
+          disabled={editing || !score.sync.lyrics.length} onClick={()=>setKaraoke(!karaoke)}><MicVocal/><span>Karaoke</span></button>
         <button title="Tùy chỉnh" className="tune" aria-expanded={panel==='settings'} onClick={()=>menu('settings')}><SlidersHorizontal/></button>
       </div>
       {panel==='settings' && <Settings engine={engine} clock={clock} close={()=>open('')}/>}

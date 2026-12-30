@@ -9,6 +9,8 @@ interface Props {
   zoom: number
   clock: AudioClockMaster
   seek: (ms: number) => void
+  selection?:string
+  edit?:(id:string)=>void
   report: (message: string) => void
   pageChange: (value: string) => void
   pageSvg?: (svg:string|undefined) => void
@@ -76,7 +78,7 @@ const Page = memo(function Page({svg}: {svg: string}) {
   return <div ref={ref} className="engraving" dangerouslySetInnerHTML={{__html:svg}} />
 })
 
-export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange, pageSvg}: Props) {
+export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange, pageSvg, edit, selection}: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout,setLayout] = useState<Layout>()
   const [center,setCenter] = useState(1)
@@ -88,6 +90,7 @@ export default function CleanSheetView({score, title, zoom, clock, seek, report,
   const pending = useRef(new Set<number>())
   const windowPage = useRef(1)
   const revision = useRef(0)
+  const followed = useRef('')
 
   // Export pristine Verovio output, before the playback highlights touch the DOM.
   useEffect(()=>{pageSvg?.(svgs.get(center))},[center,svgs,pageSvg])
@@ -106,7 +109,7 @@ export default function CleanSheetView({score, title, zoom, clock, seek, report,
       if (data.count) {
         const map = pages.current
         map.clear()
-        measures.forEach((m,i) => m.querySelectorAll('note,syl,rest').forEach(el => {
+        measures.forEach((m,i) => m.querySelectorAll('note,syl,rest,mRest').forEach(el => {
           map.set(el.getAttribute('xml:id')!,data.pages[i] || 1)
         }))
         const destination = clock.time > 0 && clock.focus && map.get(clock.focus)
@@ -228,9 +231,33 @@ export default function CleanSheetView({score, title, zoom, clock, seek, report,
     return clock.subscribe(highlight)
   },[layout,svgs,clock,score])
 
+  useEffect(()=>{
+    if(!selection || !layout || layout.revision!==revision.current) return
+    const page=pages.current.get(selection)
+    if(!page) return
+    const key=layout.revision+'/'+selection
+    if(!svgs.has(page)) {
+      if(followed.current===key) return
+      windowPage.current=page
+      setCenter(page)
+      return
+    }
+    const el=document.getElementById(selection)
+    if(!el) return
+    el.classList.add('edit-selected')
+    if(followed.current!==key) el.scrollIntoView({block:'nearest',inline:'nearest'})
+    followed.current=key
+    return ()=>el.classList.remove('edit-selected')
+  },[selection,layout,svgs])
+
   const bpm = Math.round(score.timing.tempos[0].bpm)
   const study = score.id === 'study'
   return <div className="viewport" ref={root} onClick={event => {
+    if(edit) {
+      const el=(event.target as Element).closest('g.syl,g.note,g.rest,g.mRest,g.measure')
+      if(el) edit(el.id)
+      return
+    }
     const note = (event.target as Element).closest('g.note')
     if (!note) return
     const times = clock.positions.get(note.id)

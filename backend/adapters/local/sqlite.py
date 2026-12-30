@@ -72,6 +72,24 @@ class SQLiteJobStore(_Database):
                 db.execute("INSERT INTO request_keys VALUES (?, ?)", (key, content_hash))
             return job, True
 
+    def publish_score(self, job_id: str, expected: int, staged: Path) -> bool:
+        """Only expose a complete revision after the WAL transaction commits."""
+        with self._connection(write=True) as db:
+            row = db.execute("SELECT payload FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+            job = Job.model_validate_json(row[0])
+            if job.score_version != expected:
+                return False
+            job.score_version += 1
+            job.updated_at = datetime.now(UTC)
+            destination = staged.parent / f"v{job.score_version}"
+            if destination.exists():
+                # A process may have died after rename but before COMMIT.
+                destination.rename(staged.parent / f"unpublished-{uuid4().hex}")
+            staged.rename(destination)
+            db.execute("UPDATE jobs SET payload=? WHERE job_id=?", (job.model_dump_json(), job_id))
+            db.execute("DELETE FROM job_cache WHERE job_id=?", (job_id,))
+            return True
+
     def invalidate_missing(self, root: Path):
         with self._connection(write=True) as db:
             for (jid,) in db.execute("SELECT job_id FROM job_cache").fetchall():

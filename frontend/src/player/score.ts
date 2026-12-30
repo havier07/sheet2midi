@@ -1,5 +1,5 @@
 export interface Interval { start_ms: number; end_ms: number }
-export interface Segment extends Interval { mei_xml_id: string; start_tick?: number; measure_seq_idx?: number }
+export interface Segment extends Interval { musicxml_note_id?: string; mei_xml_id: string; start_tick?: number; measure_seq_idx?: number }
 export interface Note extends Interval {
   start_tick: number
   end_tick: number
@@ -9,6 +9,8 @@ export interface Note extends Interval {
   tied_visual_segments: Segment[]
 }
 export interface MidiEvent extends Note {
+  musicxml_note_id?:string
+  velocity:number
   pitch: number
   part_id: string
   port: number
@@ -28,6 +30,7 @@ export interface Lyric extends Interval {
 }
 export interface SyncMap {
   version: '2.1'
+  score_version: number
   ppqn: number
   tempo_map: {tick: number; us_per_qn: number}[]
   events: MidiEvent[]
@@ -38,7 +41,28 @@ export interface SyncMap {
   rhythm_warning?: string[]
   text_warning?: string[]
 }
+export interface SourceRegion {
+  preview:string
+  source_bbox:[number, number, number, number]
+  approximate?:boolean
+}
+export interface EditableEvent {
+  note_id:string
+  mei_xml_id:string
+  measure:string
+  measure_id:string
+  staff:string
+  voice:string
+  pitch:number|null
+  rest:boolean
+  grace:boolean
+  duration_q:string
+  rhythm_warning:boolean
+  lyrics:{verse:string; text:string; mei_syl_id:string|null; text_warning:boolean; source?:SourceRegion}[]
+  source?:SourceRegion
+}
 export interface Timeline {
+  editor?:EditableEvent[]
   bars: {tick: number; number: string; pass: number; marks?: string[]}[]
   end: number
   gaps: [number,number][]
@@ -140,9 +164,12 @@ export async function loadScore(id: string, signal: AbortSignal, apiKey='') {
   if (!validJob(id)) throw new Error('Mã bản nhạc không hợp lệ')
   const local = /^(study|long|g0[1-9]|g10)$/.test(id)
   const base = local ? '/sandbox/'+id+'/' : '/api/v1/jobs/'+id+'/artifacts/'
+  const versions=new Set<string>()
   async function get(name: string) {
     const r = await fetch(base + name, {signal,headers:apiKey&&!local?{'X-API-Key':apiKey}:undefined})
     if (!r.ok) throw new Error('Không tải được ' + name)
+    const version=r.headers.get('X-Score-Version')
+    if(version) versions.add(version)
     return r
   }
   const [sync, timeline, mei, midi]: [SyncMap,Timeline|null,string,ArrayBuffer] = await Promise.all([
@@ -152,6 +179,21 @@ export async function loadScore(id: string, signal: AbortSignal, apiKey='') {
     }),
     get('output.mei').then(r => r.text()), get('output.mid').then(r => r.arrayBuffer())
   ])
+  if(versions.size>1) throw new Error('Bản nhạc vừa thay đổi. Vui lòng tải lại.')
+  return prepareScore(id,base,sync,timeline,mei,midi)
+}
+
+export function prepareScore(id:string,base:string,sync:SyncMap,timeline:Timeline|null,mei:string,midi:ArrayBuffer) {
+  if(timeline?.editor) {
+    const rhythm=new Set(sync.rhythm_warning)
+    const text=new Set(sync.text_warning)
+    for(const event of timeline.editor) {
+      if(event.rhythm_warning) rhythm.add(event.measure_id)
+      for(const line of event.lyrics) if(line.text_warning && line.mei_syl_id) text.add(line.mei_syl_id)
+    }
+    sync.rhythm_warning=[...rhythm]
+    sync.text_warning=[...text]
+  }
   if (sync.version !== '2.1') throw new Error('Cần sync_map phiên bản 2.1')
   const names = new Map<string,string>()
   const doc = new DOMParser().parseFromString(mei, 'application/xml')

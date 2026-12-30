@@ -12,7 +12,7 @@ from backend.core.errors import MESSAGES, problem
 from backend.core.eta_estimator import EtaEstimator, PageProfile
 from backend.core.schemas import JobStatus as Status
 from backend.core.schemas import ProgressEvent, StructuredError
-from backend.pipeline.compiler import CompilerConfig, DeterministicMidiCompiler
+from backend.pipeline.hitl import compile_editor
 from backend.pipeline.ingestion import ingest
 from backend.pipeline.sanitizer import DeterministicSanitizer
 
@@ -53,12 +53,13 @@ def _page_count(kind, pages, limit):
         return max(1, min(len(document), limit))
 
 
-def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=None):
+def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=None, regions=None):
     """Consume one decoded page at a time, including spread splits."""
     try:
         from PIL import UnidentifiedImageError
 
         from backend.pipeline.omr import OMRError
+        from backend.pipeline.omr.editor_regions import preview_regions
         from backend.pipeline.omr.router import OMRRouter, select_engine
         from backend.pipeline.omr.stitcher import stitch_pages
         from backend.pipeline.preprocess import (
@@ -79,6 +80,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
     router = OMRRouter(settings)
     count = len(eta.pages) if eta else _page_count(kind, pages, settings.max_pages_per_job)
     scores = []
+    boxes = []
     report("PREPROCESSING", 15, "Khôi phục ảnh và đo khuông nhạc")
     try:
         # enumerate can keep the previous (index, page) tuple alive while
@@ -110,6 +112,9 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
                 scores.append(router.recognize_page(jid, page, page_count=count,
                                                      notify=recovery,
                                                      before_fusion=fusion if eta else None))
+                if regions is not None:
+                    out = settings.storage_root / "artifacts" / jid
+                    boxes.append(preview_regions(page, scores[-1], out, i, jid))
             except OMRError as exc:
                 exc.context.update(page=i, page_count=count, engine=name)
                 raise
@@ -122,7 +127,8 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
         if not scores:
             raise OMRError("E301", "No pages to recognize")
         report("TEXT_AND_MERGE", 65 if eta else 55, "Ghép các bè và ô nhịp liên trang")
-        return stitch_pages(scores)
+        return stitch_pages(scores, page_regions=boxes if regions is not None else None,
+                            score_regions=regions)
     except PreprocessError as exc:
         if isinstance(exc.__cause__, UnidentifiedImageError):
             return problem("E303", stage="preprocess_cv", detail=exc)
@@ -191,8 +197,10 @@ def run_job(jobs, settings, jid, pages, kind, corners, options):
         if omr or kind in ("mscz", "mscx"):
             watcher = Thread(target=watch_cli, args=(jobs, jid, done, publish), daemon=True)
             watcher.start()
+        regions = {}
         if omr:
-            raw = recognize_pages(pages, corners, report, settings=settings, jid=jid, kind=kind, eta=eta)
+            raw = recognize_pages(pages, corners, report, settings=settings, jid=jid, kind=kind,
+                                  eta=eta, regions=regions)
         else:
             raw = ingest(pages[0], settings=settings, job_id=jid)
             if not isinstance(raw, StructuredError):
@@ -208,8 +216,7 @@ def run_job(jobs, settings, jid, pages, kind, corners, options):
         sanitizer = DeterministicSanitizer()
         clean = sanitizer.sanitize(raw)
         report("COMPILATION", 85, "Biên dịch MIDI, MEI và bản đồ đồng bộ")
-        compiler = DeterministicMidiCompiler(CompilerConfig(**options))
-        result = compiler.compile_clean(clean, out, player=True, omr=omr)
+        result = compile_editor(clean, out, sanitizer, options=options, omr=omr, regions=regions)
         warnings = sanitizer.rhythm_warning or result.sync_map.warnings
         status = Status.COMPLETED_WITH_WARNINGS if warnings else Status.COMPLETED
         with lock:

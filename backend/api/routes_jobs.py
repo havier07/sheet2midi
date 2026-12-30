@@ -1,14 +1,19 @@
 import asyncio
+import base64
 import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import Annotated
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
+from lxml import etree
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
@@ -24,6 +29,7 @@ from backend.core.security import (
     verify_stream_token,
 )
 from backend.pipeline.compiler import CompilerConfig
+from backend.pipeline.hitl import Edit, recompile
 
 from .exports import (
     FORMATS,
@@ -60,9 +66,8 @@ def prepare(pages, multi, corners, options, webhook):
     except (ValueError, TypeError, OverflowError):
         reject()
     digest = hashlib.sha256(metadata)
-    if kinds[0] in IMAGES or kinds[0] == "pdf":
-        # Old OMR artifacts lack the staff grouping and OCR performance marks.
-        digest.update(b"omr-s4c-page-recovery-v3\0")
+    # All editable jobs need original compiler options and audit repairs.
+    digest.update(b"s5a-editor-v1\0")
     for data in pages:
         digest.update(len(data).to_bytes(8, "big"))
         digest.update(data)
@@ -178,6 +183,46 @@ async def cancel(request: Request, job_id: str):
     return await state.pool.cancel(job_id)
 
 
+def revision_folder(job):
+    return job.job_id if job.score_version == 1 else f"{job.job_id}/v{job.score_version}"
+
+
+@router.patch("/{job_id}/score")
+async def edit_score(request: Request, job_id: str,
+                     changes: Annotated[list[Edit], Body(min_length=1, max_length=128)]):
+    state = request.app.state
+    return await asyncio.get_running_loop().run_in_executor(
+        state.editor, _edit_score, state, job_id, changes, request.headers.get("If-Match"))
+
+
+def _edit_score(state, job_id, changes, match):
+    job = state.jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404)
+    version = job.score_version
+    if job.status not in SUCCESS or match not in (str(version), f'"{version}"'):
+        reject("E404", 409)
+    source = state.storage._path(revision_folder(job))
+    if not (source / "edit.json").is_file():
+        raise HTTPException(410, "Nhập lại bản nhạc để mở trình sửa.")
+    try:
+        with TemporaryDirectory(dir=state.storage._path(job_id)) as folder:
+            staged = Path(folder)
+            result = recompile(unpack_score(source / "clean.mxl"), source, staged,
+                               version + 1, changes)
+            # One response, including the exact playback data of this commit.
+            payload = dict(score_version=version + 1, sync=result.sync_map.model_dump(mode="json"),
+                           mei=result.bridge.mei.decode("utf8"),
+                           timeline=result.timeline,
+                           midi=base64.b64encode(result.midi).decode("ascii"))
+            if not state.jobs.publish_score(job_id, version, staged):
+                reject("E404", 409)
+    except (ValueError, ArithmeticError, etree.DocumentInvalid) as exc:
+        raise HTTPException(422, detail=problem("E401", stage="edit", detail=str(exc)).model_dump()) from exc
+    return Response(json.dumps(payload, ensure_ascii=False), media_type="application/json",
+                    headers={"ETag": f'"{version+1}"', "Cache-Control": "no-store"})
+
+
 @router.get("/{job_id}/artifacts/{filename:path}")
 async def artifact(request: Request, job_id: str, filename: str):
     state = request.app.state
@@ -187,15 +232,17 @@ async def artifact(request: Request, job_id: str, filename: str):
         if diagnostic.is_file():
             return FileResponse(diagnostic, filename=filename, headers={"Cache-Control": "no-store"})
     if (job.status not in SUCCESS or not safe_relative_path(filename)
-            or not re.fullmatch(r"output(?:_strict)?\.mid|output\.mei|clean\.mxl|(?:sync_map|timeline)\.json|stems/[^/\\]+\.mid", filename)):
+            or not re.fullmatch(r"preview(?:-[1-9]\d*)?\.png|output(?:_strict)?\.mid|output\.mei|clean\.mxl|(?:sync_map|timeline)\.json|stems/[^/\\]+\.mid", filename)):
         raise HTTPException(404)
     try:
-        path = state.storage._path(f"{job_id}/{filename}")
+        folder = job_id if filename.startswith("preview") else revision_folder(job)
+        path = state.storage._path(f"{folder}/{filename}")
     except ValueError:
         raise HTTPException(404)
     if not path.is_file():
         raise HTTPException(404)
-    return FileResponse(path, filename=path.name)
+    return FileResponse(path, filename=path.name, headers={"Cache-Control": "private, no-store",
+                                                         "X-Score-Version": str(job.score_version)})
 
 
 @router.get("/{job_id}/export/{format}")
@@ -206,7 +253,7 @@ async def export_score(request: Request, job_id: str, format: str):
         raise HTTPException(404, detail=problem("E303", stage="export").model_dump())
     artifact_name, suffix, mime = FORMATS[format]
     try:
-        path = state.storage._path(f"{job_id}/{artifact_name}")
+        path = state.storage._path(f"{revision_folder(job)}/{artifact_name}")
         if not path.is_file():
             raise HTTPException(404)
         headers = download_headers(job.original_filename, suffix)

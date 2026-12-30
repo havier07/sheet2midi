@@ -80,6 +80,8 @@ try {
   await file.setInputFiles({name:'Bài kiểm tra.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-')})
   await dialog.locator('.convert').click()
   await dialog.locator('.jobTotals').waitFor()
+  assert.deepEqual(await dialog.locator('[data-status=completed] .timeBadge').allTextContents(),['3s','35s'])
+  assert.match(await dialog.locator('[data-status=pending] .timeBadge').first().innerText(),/^khoảng 15s$/)
   const remaining=dialog.locator('.jobTotals strong').last()
   const initial=await remaining.textContent()
   assert.match(initial,/^khoảng \d+s$/)

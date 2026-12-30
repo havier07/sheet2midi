@@ -43,7 +43,8 @@ export class SpessaEngine {
   private loadingSong = false
   playing = false
   mix: Mix
-  constructor(readonly score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
+  private audition?: number
+  constructor(public score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
     this.ctx=unlocked
     this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:1.8,
       metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
@@ -53,6 +54,7 @@ export class SpessaEngine {
 
   // The upload dialog can also supply a context resumed by the conversion click.
   async playFromGesture() {
+    clearTimeout(this.audition)
     const request = ++this.playRequest
     const ctx = this.ctx ??= new AudioContext({latencyHint:'interactive'})
     const resume = ctx.resume()
@@ -112,6 +114,36 @@ export class SpessaEngine {
       this.last = -Infinity
     })
     await this.loadSong()
+  }
+  previewNote(id:string,delta:number) {
+    const e=this.score.sync.events.find(e=>e.musicxml_note_id===id ||
+      e.tied_visual_segments.some(s=>s.musicxml_note_id===id))
+    if(!e || !this.synth || this.disposed) return
+    if(this.playing) this.pause()
+    this.seek(e.start_ms)
+    clearTimeout(this.audition)
+    const pitch=clamp(e.pitch+delta,0,127)
+    this.synth.noteOn(e.channel_abs,pitch,e.velocity)
+    this.audition=window.setTimeout(()=>this.synth?.noteOff(e.channel_abs,pitch),240)
+  }
+  async replaceScore(score:Score, noteId?:string) {
+    if(this.loading) await this.loading
+    if(this.disposed) return
+    const edited=score.sync.events.find(e=>e.musicxml_note_id===noteId && noteId)
+    this.position=edited?.start_ms ?? clamp(this.read().ms,0,score.timing.duration)
+    this.cancelClicks()
+    clearTimeout(this.audition)
+    this.seq?.pause()
+    this.synth?.stopAll()
+    this.score=score
+    const last=score.timing.bars.length-1
+    this.mix.a=Math.min(this.mix.a,last)
+    this.mix.b=Math.min(this.mix.b,last)
+    if(this.seq) {
+      await this.loadSong()
+      if(!this.playing && noteId) this.previewNote(noteId,0)
+    }
+    this.notify()
   }
   private loadSong() {
     const seq = this.seq!
@@ -270,6 +302,7 @@ export class SpessaEngine {
     } finally { synth.destroy() }
   }
   destroy() {
+    clearTimeout(this.audition)
     this.disposed = true
     this.playing = false
     this.cancelClicks()

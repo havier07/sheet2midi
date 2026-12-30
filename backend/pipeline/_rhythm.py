@@ -315,6 +315,7 @@ def audit(part, log: list[dict]) -> list[Measure]:
         if bar.free:
             continue
         corrected = []
+        original_size = len(bar.xml)
         for key, end in bar.ends.items():
             # A delayed entrance (e.g. after an unvoiced forward) occupies
             # its position in the bar. An overlapping voice can also contain
@@ -340,4 +341,8 @@ def audit(part, log: list[dict]) -> list[Measure]:
             # Preserve overfull notes. A positive rest cannot shorten a bar.
             # A backup realigns its cursor without truncating sounding durations.
             bar.move_to(max(corrected))
+        if len(bar.xml) > original_size:
+            # Audit inserts only at the tail, before any closing barline.
+            # HITL removes precisely these repairs before re-auditing a revision.
+            log[-1]["repair_count"] = len(bar.xml) - original_size
     return bars

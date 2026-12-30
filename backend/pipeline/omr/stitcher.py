@@ -609,7 +609,8 @@ def count_systems(raw: bytes) -> int:
                     if i and bar.xpath("print[@new-system='yes' or @new-page='yes']")})
 
 
-def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bool = False) -> bytes:
+def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bool = False,
+                 page_regions=None, score_regions=None) -> bytes:
     """Join in caller order. Keep tempo and repeat commands at their original
     offsets in the continuous parts so that the global unfolder sees each once.
     Independent movements must not consume one another's partial bars or ties.
@@ -622,6 +623,11 @@ def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bo
         for node in roots[0].xpath("identification/source | "
                                     "identification/miscellaneous/miscellaneous-field[@name='source-file']"):
             node.text = "page.png"
+    regions = {}
+    if page_regions is not None:
+        for root, boxes in zip(roots, page_regions, strict=True):
+            for part in root.iterfind("part"):
+                regions.update(zip(part.findall("measure"), boxes))
     parts, starts = _align(roots)
     if systems or movements:
         # Each independent export starts on its own line. The first measure
@@ -655,4 +661,6 @@ def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bo
         start = int(first) if first.isdecimal() else 1
         for index, bar in enumerate(part.iterfind("measure"), start):
             bar.set("number", str(index))
+        if score_regions is not None:
+            score_regions[part.get("id")] = [regions.get(b) for b in part.iterfind("measure")]
     return etree.tostring(roots[0], encoding="UTF-8", xml_declaration=True)

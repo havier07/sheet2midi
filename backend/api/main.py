@@ -2,7 +2,7 @@ import asyncio
 import hmac
 import multiprocessing
 import secrets
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -16,6 +16,7 @@ from backend.adapters.local.worker import LocalWorkerPool
 from backend.core.config import Settings
 from backend.core.errors import problem
 from backend.core.rate_limit import TokenBucket
+from backend.pipeline._mei_bridge import _toolkit
 from backend.pipeline.sanitizer import get_musicxml40_schema
 
 from .routes_jobs import router
@@ -43,10 +44,14 @@ async def local_lifespan(app, config):
     executor = ProcessPoolExecutor(max_workers=config.max_concurrent_omr_jobs,
                                    mp_context=multiprocessing.get_context("spawn"))
     state.pool = LocalWorkerPool(executor, state.jobs, config)
-    try:
-        yield
-    finally:
-        await state.pool.close()
+    # Warm the same thread-local Verovio instance used by score patches.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="score-editor") as editor:
+        state.editor = editor
+        try:
+            await asyncio.get_running_loop().run_in_executor(editor, _toolkit)
+            yield
+        finally:
+            await state.pool.close()
 
 
 def lifespan(app):

@@ -53,6 +53,14 @@ export interface JobOptions {
   signal?:AbortSignal
 }
 
+export type ScoreEdit = {note_id:string} & (
+  | {op:'UPDATE_PITCH';pitch:number}
+  | {op:'UPDATE_DURATION'|'INSERT_REST';duration_q:string}
+  | {op:'INSERT_NOTE';pitch:number;duration_q:string}
+  | {op:'TOGGLE_TIE'|'DELETE_EVENT'}
+  | {op:'UPDATE_LYRIC';verse:string;text:string}
+)
+
 export class Sheet2MidiClient {
   readonly baseUrl:string
   readonly apiKey:string

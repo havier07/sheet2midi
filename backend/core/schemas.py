@@ -84,6 +84,7 @@ class Job(Model):
     job_id: str
     original_filename: Text = ""
     content_hash: Sha256
+    score_version: PositiveInt = 1
     status: JobStatus = JobStatus.QUEUED
     updated_at: datetime
     error: StructuredError | None = None

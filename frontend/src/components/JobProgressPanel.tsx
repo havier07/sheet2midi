@@ -22,14 +22,13 @@ function duration(seconds:number) {
 const estimateTime=(s:number)=>'khoảng '+duration(s)
 
 function badge(row:StageEstimate,delta:number) {
-  const estimate=estimateTime(row.estimated_seconds)
   const spent=row.elapsed_seconds+(row.status==='running'?delta:0)
-  if(row.status==='pending') return estimate
+  if(row.status==='pending') return estimateTime(row.estimated_seconds)
   if(row.status==='running') {
     const left=row.estimated_seconds-spent
     return 'Đã '+duration(spent)+(left>0?' · Còn '+estimateTime(left):' · đang hoàn tất...')
   }
-  return duration(spent)+' / '+estimate
+  return duration(spent)
 }
 
 function Timing({event}:{event:Progress}) {
@@ -64,7 +63,7 @@ function Timing({event}:{event:Progress}) {
     <div ref={list} className="jobPhases">{rows.map((row,i)=>
       <div key={i} data-status={row.status}>
         <span>{row.label}</span>
-        <span className="timeBadge" title={'Dự kiến '+duration(row.estimated_seconds)}>
+        <span className="timeBadge" title={row.status==='running'?'Dự kiến '+duration(row.estimated_seconds):undefined}>
           {badge(row,delta)}
         </span>
       </div>)}</div>

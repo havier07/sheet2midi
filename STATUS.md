@@ -1,3 +1,48 @@
+# Sheet2Midi · S5A ngày 30/12/2026
+
+## Sửa nhanh trên web
+
+- Sau khi nhập tệp, chọn **Sửa** trên thanh công cụ. Bấm nốt hoặc dấu lặng để chọn. ↑ và ↓ dịch từng bán cung, ← và → chuyển sự kiện. Phím 1–7 lần lượt chọn nốt tròn, trắng, đen, móc đơn, kép, ba, bốn. Chọn trường độ chèn rồi bấm **+ Nốt** hoặc **+ Lặng** để chèn sau nhóm đang chọn. Nút **Nối nốt** bật hoặc tắt nối với cao độ tương ứng của nhóm kế tiếp trong cùng bè. Bấm âm tiết để chọn lời và sửa trực tiếp. Xóa hết chữ để bỏ dòng lời của nốt.
+- Ảnh và PDF dùng `preview.png`, `preview-2.png`… sau xử lý chiều ảnh của S4A. Tọa độ trái, trên, phải, dưới nằm trong [0, 1]. Khi bấm ô cảnh báo nhịp hoặc chữ cảnh báo, khung đỏ tự cuộn và phóng to. Ưu tiên hộp chữ OCR trùng nội dung, sau đó dùng vùng ô nhịp. Khi thiếu tọa độ đầu nốt, giao diện ghi rõ vị trí ước tính theo khuông và độ rộng ô. Tệp ký âm không có ảnh nguồn chỉ hiện Clean Sheet.
+- `JobProgressPanel` chỉ hiện thời gian thực với chặng đã kết thúc. Chặng chờ hiện “khoảng …”, chặng chạy hiện “Đã … · Còn khoảng …” hoặc “đang hoàn tất...” khi vượt dự kiến.
+
+## Giao thức và lưu phiên bản
+
+- `PATCH /api/v1/jobs/{job_id}/score` nhận mảng 1–128 thao tác. Gửi `If-Match` bằng `score_version` hiện tại trong `sync_map.json`. Dùng khóa API nếu máy chủ yêu cầu. Thiếu phiên bản hoặc phiên bản cũ trả HTTP 409, mã E404. Nạp lại phiên bản mới trước khi sửa tiếp. Các job trước S5A cần nhập lại để có dữ liệu biên tập.
+- Lấy `note_id` từ `timeline.json → editor`, bao gồm dấu lặng, hợp âm và nốt nối. Mọi ID trong một yêu cầu thuộc cùng phiên bản. Sau khi lưu, đọc lại ID vì chèn hoặc xóa có thể đổi thứ tự. `pitch` là cao độ MIDI viết, 0–127. `duration_q` dùng số nguyên hoặc chuỗi phân số theo đơn vị nốt đen. API chấp nhận `position` là `before` hoặc `after` cho thao tác chèn, mặc định `after`.
+
+```json
+[
+  {"op":"UPDATE_PITCH","note_id":"n_P1_m0_s1_v1_0000","pitch":61},
+  {"op":"UPDATE_LYRIC","note_id":"n_P1_m0_s1_v1_0000","verse":"1","text":"Tôi"}
+]
+```
+
+- `VoiceTimeline` bỏ phần bù do lần kiểm toán trước sinh ra, giữ trường độ hữu tỉ và hiệu chỉnh backup khi độ dài bè thay đổi. Sau Sanitizer, XSD và biên dịch, máy chủ công bố cả thư mục phiên bản qua SQLite. Kết quả gồm MEI, MIDI expressive/strict, stem, MXL, timeline và sync_map 2.1. Lỗi giữa chừng giữ bản đã công bố. Sau lần chỉnh đầu, tải lại tệp gốc tạo job riêng. API trả trực tiếp MEI, MIDI base64, timeline và sync của phiên bản mới.
+- Web dùng bản sao MEI tạm để hiển thị cao độ, trường độ và lời trong 200 ms gom thao tác. SpessaSynth phát thử nốt qua AudioWorklet hiện có. Khi lưu xong, trình phát dùng MIDI và dữ liệu đồng bộ đã kiểm định. Khi bị từ chối, bản xem trước bị hủy và có thông báo.
+
+## Đánh giá kép
+
+- `.venv/Scripts/pytest.exe tests/qa_benchmark.py` qua **14/14 trong 10,56 giây**. Dùng `-s` để in số liệu từng mẫu. `musicdiff` 5.2 so bản chuẩn với MusicXML đọc lại từ MXL. `mir_eval` 0.8.2 so cao độ và thời điểm bắt đầu của nốt đọc từ MIDI, không chấm thời điểm nhả. F1 dùng phím MIDI, không đo pitch bend. Có kiểm tra độ nhạy với sai cao độ, lệch 25 ms và ô bị thiếu một phách trước khi bù lặng.
+
+| Nhóm | OMR-NED | F1 ±10 ms | F1 ±50 ms | Cảnh báo nhịp |
+| --- | ---: | ---: | ---: | ---: |
+| 8 golden ngoài g06, g07 | 0 | 100% | 100% | 0 |
+| g06 | 0,095238 | 100% | 100% | 0 |
+| g07 | 0,031250 | 100% | 100% | 0 |
+| HOMR steps và skips | 0 | 100% | 100% | 0 |
+
+- 10 golden dùng 80 sự kiện đối chiếu từ sandbox trước S5A trong `tests/golden/playback.json`. Hai bài tập gốc ở `tests/omr` có ảnh dựng bằng Verovio và Chrome, MusicXML chuẩn và kết quả HOMR CPU cô lập đã lưu. Benchmark đọc lại kết quả để chạy ngoại tuyến. Không suy rộng tỷ lệ này sang các tệp người dùng trong `tmp_samples` vì chưa có bản chép chuẩn độc lập.
+
+## Kiểm chứng
+
+- `.venv/Scripts/pytest.exe -q --tb=short` qua **388/388 trong 95,06 giây**. Bộ hồi quy có 10 golden, 10 ca đối kháng mới, Hypothesis, kiểm tra hai PATCH tranh chấp, hoàn tác yêu cầu lỗi, hợp âm, backup và hai trang OCR. Ca kiểm tra tọa độ chữ riêng dùng token OCR giả lập, không chạy nhận dạng chữ thật.
+- `npm.cmd --prefix frontend run build` qua TypeScript strict và Vite 6.4.6, 2.279 module trong 15,46 giây ở bước Vite. `node --test tests/player.test.mjs tests/s3.sdk.mjs` trong frontend qua 11/11. `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s5a/g06` xuất 7 sự kiện, PPQN 960, sai lệch khứ hồi 0 ms.
+- Chrome với bản build và API riêng. `node tests/s4c.browser.mjs` qua các kiểm tra tải về, menu di động, đồng hồ, sao chép lỗi E311. SSE mô phỏng cho hai chặng hoàn tất chỉ hiện `3s` và `35s`, chặng chờ hiện `khoảng 15s` và chặng chạy đếm ngược.
+- `node tests/s5a.browser.mjs` trong frontend với `S5A_URL`, `S5A_KEY` và `S5A_OMR=1` trỏ về API thử phục vụ cả frontend. Qua cả 7 thao tác, kiểm tra tải lại MIDI, phát sau khi thoát, nối nốt, khung ảnh và cuộn theo cảnh báo trên `steps.png` qua HOMR thật. Chủ động rút ngắn nốt và nhập chữ chứa U+FFFD để tạo hai cảnh báo. Dùng SF2 dự phòng vì máy không có SF3.
+- Lần chạy riêng cuối với `g07`, từ phím ↑ đến tín hiệu AnalyserNode là **20,2 ms**, đến dấu thăng trên SVG Verovio là **123,1 ms**. Chín PATCH trên `g07` và `steps.png` mất 118–390 ms mỗi lần, chưa cộng thời gian gom 200 ms. Đã đối chiếu MIDI qua sync và kiểm tra cao độ cùng dấu thăng của bản MEI máy chủ. Không đo tại loa hoặc tai nghe.
+- Mốc dưới 500 ms đạt cho phản hồi sửa cao độ trên các lần chạy riêng, không đảm bảo mọi lần lưu. Trước khi thêm xem thử, phản hồi hình từng vượt 1 giây. Khi vừa chạy toàn bộ pytest vừa chạy Chrome, ghi nhận 192,2 ms cho tiếng, 584,6 ms cho hình và PATCH lên tới 2.584 ms. Chưa đo bản nhạc dài nhiều trang trên web. Mỗi lần lưu vẫn biên dịch cả bản và lưu một thư mục riêng theo phiên bản trong thời hạn lưu artifact.
+
 # Sheet2Midi · Phục hồi từng trang, MIDI và bản in ngày 30/12/2026
 
 ## Thay đổi đang dùng

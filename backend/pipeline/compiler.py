@@ -1,6 +1,7 @@
 """Compile a local symbolic score, validating the staged bytes before publication."""
 import json
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from fractions import Fraction as Q
 from io import BytesIO
@@ -24,6 +25,8 @@ class Compilation:
     sync_map: SyncMapRoot
     bridge: Bridge
     max_error_ms: Q
+    midi: bytes = b""
+    timeline: dict | None = None
 
 
 def _obsolete_stems(out, names):
@@ -180,7 +183,7 @@ class DeterministicMidiCompiler:
         return self.compile_clean(clean, out_dir, score_version=score_version)
 
     def compile_clean(self, clean: bytes, out_dir: Path | str, *, score_version=1,
-                      player=False, omr=False) -> Compilation:
+                      player=False, omr=False, private_stage=False, editor=None) -> Compilation:
         """Compile MusicXML already validated by the job sanitizer."""
         bridge = build_bridge(clean, omr=omr)
         score = ScoreUnfolder().unfold(clean, mei_ids=bridge.mei_ids, mei_syl_ids=bridge.mei_syl_ids)
@@ -198,8 +201,16 @@ class DeterministicMidiCompiler:
         _, strict = render("strict_quantized", False)
         sync = _sync(output, bridge, perf, score.root, score_version)
         out = Path(out_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=out) as folder:
+        timeline = _player_timeline(score, perf, output.score) if player else None
+        if editor:
+            timeline["editor"] = editor(bridge, sync)
+        # HITL already owns a private directory and will atomically publish
+        # the whole tree. Avoid a second staging tree and per-file renames.
+        if private_stage and (not out.is_dir() or any(out.iterdir())):
+            raise ValueError("Expected an empty staging directory")
+        if not private_stage:
+            out.mkdir(parents=True, exist_ok=True)
+        with (nullcontext(out) if private_stage else TemporaryDirectory(dir=out)) as folder:
             stage = Path(folder)
             (stage / "stems").mkdir()
             for name, blob in output.stems.items():
@@ -213,9 +224,12 @@ class DeterministicMidiCompiler:
             saved = SyncMapRoot.model_validate_json(metadata.read_bytes())
             error = verify_sync(stage / "output.mid", saved)
             verify_smf(stage / "output_strict.mid", strict.notes)
-            if player:
-                timeline = _player_timeline(score, perf, output.score)
+            if timeline is not None:
                 (stage / "timeline.json").write_text(json.dumps(timeline, ensure_ascii=False), encoding="utf-8")
+            if private_stage:
+                return Compilation(out, saved, bridge, max(error, output.max_error_ms, strict.max_error_ms),
+                                   output.data, timeline)
+            if player:
                 (stage / "timeline.json").replace(out / "timeline.json")
             destination = out / "stems"
             destination.mkdir(exist_ok=True)
@@ -227,4 +241,5 @@ class DeterministicMidiCompiler:
                 path.unlink()
             for name in ("output.mid", "output_strict.mid", "output.mei", "clean.mxl", "sync_map.json"):
                 (stage / name).replace(out / name)
-        return Compilation(out, saved, bridge, max(error, output.max_error_ms, strict.max_error_ms))
+        return Compilation(out, saved, bridge, max(error, output.max_error_ms, strict.max_error_ms),
+                           output.data, timeline)
