@@ -1,14 +1,15 @@
 import asyncio
-from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import logging
 import socket
 import time
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from urllib.parse import urlsplit
 
 from backend.core.errors import problem
 from backend.core.schemas import JobStatus as Status
 from backend.core.security import sign_webhook_hmac, validate_webhook_url_ssrf
-from .worker_tasks import run_job, terminal
+
+from .worker_tasks import IMAGES, fail_job, run_job, terminal
 
 log = logging.getLogger(__name__)
 
@@ -50,17 +51,34 @@ class LocalWorkerPool:
         self.jobs = jobs
         self.settings = settings
         self.pending = {}
+        # Hold the slot through retries and fallback, including JVM teardown.
+        self.omr = asyncio.BoundedSemaphore(1)
+        self.waiting = set()
         self.callbacks = set()
 
-    def submit(self, jid, *args):
+    def submit(self, jid, pages, kind, corners, options):
+        async def dispatch():
+            job = await asyncio.to_thread(self.jobs.get, jid)
+            if job and job.status == Status.QUEUED:
+                await asyncio.get_running_loop().run_in_executor(
+                    self.executor, run_job, self.jobs, self.settings, jid, pages, kind, corners, options)
+
         async def monitor():
             try:
-                await asyncio.get_running_loop().run_in_executor(
-                    self.executor, run_job, self.jobs, self.settings, jid, *args)
-            except Exception:
+                # A single gate in the API event loop spans all spawn workers.
+                if kind in IMAGES or kind == "pdf":
+                    self.waiting.add(jid)
+                    async with self.omr:
+                        self.waiting.discard(jid)
+                        await dispatch()
+                else:
+                    await dispatch()
+            except Exception as exc:
                 log.exception("Worker failed for %s", jid)
-                await asyncio.to_thread(terminal, self.jobs, jid, Status.FAILED, problem("E303"))
+                await asyncio.to_thread(fail_job, self.jobs, self.settings, jid,
+                                        problem("E303", stage="worker", detail=exc))
             finally:
+                self.waiting.discard(jid)
                 self.pending.pop(jid, None)
         self.pending[jid] = asyncio.create_task(monitor())
 
@@ -78,6 +96,10 @@ class LocalWorkerPool:
 
     async def cancel(self, jid):
         await asyncio.to_thread(terminal, self.jobs, jid, Status.CANCELLED)
+        if jid in self.waiting:
+            # Release uploaded buffers immediately. A dispatched worker
+            # retains the semaphore until its process tree has stopped.
+            self.pending[jid].cancel()
         return await asyncio.to_thread(self.jobs.get, jid)
 
     async def close(self):

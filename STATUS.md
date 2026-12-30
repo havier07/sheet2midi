@@ -1,3 +1,85 @@
+# Sheet2Midi · Phục hồi từng trang, MIDI và bản in ngày 30/12/2026
+
+## Thay đổi đang dùng
+
+- Worker local giữ một lượt OMR cho cả job, giải phóng ảnh sau từng trang. Router gọi Audiveris từng ảnh trong thư mục riêng. E311/E312 kích hoạt một lần thử lại bằng ảnh Lanczos nhỏ hơn, lấy 80% kích thước thông thường, mục tiêu 240 DPI, không giảm khoảng dòng xuống dưới 6 px. JVM dùng hai CPU và Serial GC khi thử lại. Tắt khuông một dòng với trang chỉ có khuông năm dòng. Nếu lần hai không thành công, HOMR xử lý riêng trang đó. SSE ghi bước phục hồi và số trang. Hủy job không đi qua nhánh thử lại. Khóa cache OMR đã tăng phiên bản.
+- Ảnh tối được cân tương phản sau đảo màu, cắt dải điều hướng có khoảng trắng phân cách và bảo vệ vùng khuông. Với các cặp khuông lặp lại có khoảng cách phân biệt được, router đối chiếu dấu xuống hệ. Nếu thiếu, nhận dạng lại theo từng dải từ trên xuống và ghép với dấu xuống hệ rõ ràng. Không suy diễn nốt bị mất. Số hệ và số ID không đo độ chính xác cao độ hay tiết tấu.
+- Tệp MIDI dùng chữ ký MThd, hỗ trợ SMF 0/1 có PPQN, kể cả running status khi đọc. Bộ nhập làm tròn riêng mốc bắt đầu và kết thúc theo lưới 1/32 bằng Fraction, chia bè chồng lấn, nhóm hợp âm, nối nốt qua vạch nhịp và tách piano solo tại C4 khi có nốt ở cả hai phía. Không tái tạo nguyên trạng pedal, pitch bend, lời, biểu cảm hay liên âm ngoài lưới. SMF 2 và SMPTE không được hỗ trợ.
+- Bảng tiến trình hiển thị “khoảng 49s”, “đang hoàn tất...” khi quá hạn. Máy chủ giữ mốc dự kiến qua mỗi heartbeat. Thanh tua, âm lượng, Bluetooth, tay kéo Piano Roll và menu dùng cùng màu nhấn, có chế độ giảm chuyển động.
+- Chọn **Tải về → .pdf (Bản in Clean Sheet)**, cho phép cửa sổ bật lên và chọn **Lưu dưới dạng PDF**. Worker riêng dàn lại toàn bộ MEI cho A4, giữ SVG vector và tên cửa sổ NFC. Tên tệp cuối cùng do trình duyệt và hộp thoại in quyết định.
+- Trong `frontend`, chạy `npm run brand` để tạo ICO, PNG và ảnh chia sẻ từ SVG bằng Chrome cục bộ, có thể đặt `CHROME_PATH`. Chưa có tên miền công khai. Mặc định sitemap và robots trỏ tới `http://localhost:5173`. Đặt `VITE_SITE_URL` bằng URL gốc HTTPS khi build bản công khai để sinh URL tuyệt đối cho canonical, Open Graph, Twitter, JSON-LD, robots và sitemap. Chưa triển khai web ra Internet.
+
+## Kiểm chứng
+
+- `Flower_Dance_DJ_Okawari.pdf` chạy API và SSE trong 786,50 giây, trạng thái `completed_with_warnings`. Trang 1 thành công ở lần Audiveris tiết kiệm RAM. Trang 2–6 dùng Audiveris. Trang 7 chuyển sang HOMR sau lần thử lại. Kết quả 99 ô, 2.205 nốt có cao độ, 2.223/2.223 ID và 2.311 sự kiện phát. Đọc lại MIDI sai lệch tối đa 0 ms. Cả hai mẫu đều qua XSD 4.0 và kiểm tra độc lập từ `clean.mxl`, `output.mei`, `output.mid` và `sync_map.json`.
+- `FurElise_darkmode.png` chạy API và SSE trong 38,66 giây, trạng thái `completed_with_warnings`. Đủ 12 khuông, 6 hệ với lần lượt 38, 48, 36, 54, 67 và 79 nốt có cao độ. MusicXML và MEI giữ 36 phần tử ô nhịp. Đếm 33 nếu bỏ qua ô lấy đà số 0 và hai ô có kết thứ hai. Có 363/363 ID khớp, 434 sự kiện phát, sai lệch đọc lại MIDI tối đa 6,67 × 10⁻¹² ms. Verovio cảnh báo kiểu vạch nhịp heavy-light.
+- Chrome chạy `tests/print.browser.mjs` và đối chiếu thứ tự ID ô nhịp trong SVG với MEI. Dữ liệu Dark Mode có đủ 36/36 ô trên 2 trang in, Flower Dance có 99/99 ô trên 9 trang in và bài tập dài có 160/160 ô trên 9 trang in. Hai mẫu OMR được đưa vào vị trí bài tập dài để kiểm tra phân trang. Tên tiếng Việt kiểm tra trong cửa sổ in là “Bài tập 160 ô nhịp”. PDF A4 không chứa ảnh raster.
+- `pytest -q --tb=short` qua 374/374 ca trong 87,28 giây. Sáu ca mới kiểm tra tải .mid/.midi qua API tới MEI và MIDI, trống, đầu vào lỗi, thử lại và dự phòng theo trang, hủy, khôi phục thiếu hệ, cắt thanh điều hướng và thời gian vượt dự kiến.
+- `npm run brand` thành công. Đã kiểm tra ICO 16/32/48, PNG 180/192/512, ảnh Open Graph 1200 × 630, manifest và JSON-LD.
+- `npm run build` qua TypeScript strict và Vite 6.4.6, 2.277 module, Vite mất 8,71 giây. Kiểm tra plugin với URL giả lập xác nhận canonical, OG, robots, sitemap và JSON-LD đổi sang URL công khai khi đặt biến môi trường.
+- `node --test tests/player.test.mjs tests/s3.sdk.mjs` qua 11/11. Chrome chạy `tests/s4c.browser.mjs` với API thật và SSE giả lập cho lỗi E311. Đã sửa truy cập thanh tua sau khi thay bản nhạc và đóng AudioContext hai lần khi thử lại. Lần chạy cuối qua menu di động, tải tệp tiếng Việt, đếm ngược, quá hạn, thử lại và sao chép chẩn đoán.
+- Hai job mẫu chạy trước phần tinh chỉnh cuối về giải phóng tham chiếu trang, giữ ước tính gốc và kiểm tra khôi phục khi thiếu hệ. Đã kiểm tra các nhánh này bằng hồi quy và đọc lại kết quả mẫu. PowerShell ghi cảnh báo Verovio trên stderr thành NativeCommandError ở lệnh chạy mẫu. Xác minh riêng từ SSE, XSD, MEI và MIDI trả mã 0.
+
+## Báo cáo S4C trước nâng cấp ngày 30/12/2026
+
+## Vận hành
+
+- Giữ đường xử lý thực tế trong `_mei_bridge.py`, `omr/router.py`, `omr/stitcher.py` và `adapters/local/worker*.py`. Bản hiển thị dùng dấu lặng ẩn cho forward có bè, loại khoảng trống dàn trang dư và giữ nốt hoa mỹ phát tiếng. Cầu nối ưu tiên đủ 10 trường. Chỉ nhánh OMR được ghép gần trong cùng part, khuông, ô, loại nốt và cao độ, sai khác tối đa 1/4 phách đen. Chỉ dùng mỗi ID MEI một lần và ghi `omr_bridge_nearest` trong `sync_map.json` nếu có ghép gần.
+- Ảnh chụp màn hình nhỏ đi qua Audiveris dùng khoảng dòng 18 px. Ảnh đảo màu dùng bicubic. PDF vector dựng ở 300 DPI, vùng OCR lỗi CMap ở 400 DPI. HSV và phép đảo alpha khôi phục nét dưới màu hồng, vàng. Mẫu SMuFL Bravura cục bộ kiểm tra khóa, chuỗi dấu thăng và cặp số 4 trên các khuông có đủ bằng chứng. Chỉ hậu xử lý đầu nốt trên đầu ra Audiveris, giữ đầu nốt bộ gõ và harmonic. Nhãn và tempo đầu trang dùng S4B.
+- Mỗi tiến trình API local giữ một semaphore OMR dùng chung cho các tab. Thời hạn mặc định mỗi lần gọi engine là `90 + 30 × số trang` giây. Cấu hình CPU khác giá trị mặc định 180 ghi đè thời hạn này. Hủy hoặc timeout không chạy lại. Một mã thoát bất thường được thử lại đúng một lần với thư mục UUID mới. JVM dùng `-Xms64m -Xmx1536m -XX:MaxMetaspaceSize=512m`. Khi RAM khả dụng dưới 2 GiB, giới hạn JVM ở hai CPU và dùng Serial GC.
+- SSE ghi thời gian khi chuyển bước và mỗi 5 giây trong lúc chạy OMR. Màn hình nội suy thời gian giữa hai sự kiện, ghi thời gian thực từng chặng và từng trang. CPU đo một lần mỗi worker, RAM lấy lại mỗi job. EMA có trọng số 25% cho lần đo mới thành công, ghi nguyên tử vào `DATA_DIR/eta_calibration.json`. Thời gian tính từ lúc worker bắt đầu, không tính thời gian chờ hàng đợi.
+- SSE, trạng thái job và `artifacts/diagnostic.json` của job lỗi dùng cùng thông tin chẩn đoán. E402 tách sai số lượng và lỗi định danh. E311 có engine, trang và thời hạn. E312 có mã thoát và tối đa năm dòng stderr cuối. Bảng tiến trình có gợi ý và nút sao chép JSON.
+- `GET /api/v1/jobs/{job_id}/export/{format}` lấy kết quả đã công bố mới nhất. `midi` là bản quantized, `expressive-midi` là bản trình phát, `musicxml` đọc từ `clean.mxl`, còn `mxl` và `mei` dùng trực tiếp tệp biên dịch. `mscz` chỉ có khi `MUSESCORE_CLI_PATH` trỏ tới tệp thực thi và được chuyển đổi khi tải. Menu thêm SVG trang hiện tại từ Verovio Worker. Tên tải UTF-8 NFC qua RFC 5987. Đã kiểm tra thay đổi phiên bản bằng biên dịch lại vào cùng job. Trình sửa HITL và route PATCH đầy đủ vẫn thuộc S5A.
+
+## Kiểm chứng bản vá
+
+Các số đếm ID gồm nốt và dấu lặng sau sanitizer. Chúng đo khả năng đồng bộ khi phát. Chưa có bản chép chuẩn để đánh giá tỷ lệ OMR đúng từng nốt.
+
+| Tệp kiểm tra trực tiếp qua API và SSE | Trang, engine | Bè × ô | ID khớp | Sự kiện phát | Thời gian chạy | Riêng nhận dạng, theo trang |
+| --- | --- | --- | --- | --- | --- | --- |
+| `PDFhavePinkHighlight.png` | 1, Audiveris | 3 × 18 | 261/261 | 256 | 108,25 s | 93,27 s |
+| `Crush_2_-_W_n_-_Tez,_Titie.pdf` | 2, Audiveris | 3 × 21 | 356/356 | 502 | 176,92 s | 86,98 và 66,89 s |
+| `FurElise_darkmode.png` | 1, Audiveris | 1 × 36 | 363/363 | 434 | 60,78 s | 52,06 s |
+| `Noir.pdf` | 3, HOMR | 1 × 41 | 859/859 | 807 | 170,53 s | 52,20, 67,28 và 32,05 s |
+
+- Bốn job đều `completed_with_warnings` do kiểm toán trường độ. Cả bốn MusicXML đều đạt XSD 4.0. Kiểm tra lại từ `clean.mxl` cho đúng 1.839 ánh xạ trong `sync_map.json`, tất cả đều có trang, không tái sử dụng ID hoặc dùng ghép gần. Sai lệch lớn nhất khi đọc lại MIDI là `6,67 × 10⁻¹² ms`. Verovio có báo kiểu vạch nhịp `heavy-light` chưa hỗ trợ trên các bản Audiveris.
+- Ảnh hồng và PDF đều ra Mộc cầm Marimba hai khuông, Tiếng vỗ tay và Concert Bass Drum, 115 BPM, 4/4 trên cả ba bè. Số nốt có cao độ hoặc bộ gõ lần lượt là 136/28/46 và 189/36/89. Không còn bè rỗng, khóa Fa giả trên khuông trên ở ô 5 hoặc đầu x/hình thoi giả ở Marimba. Phép đo ảnh và Audiveris trên PDF gốc đều cho **4 dấu thăng**. Giữ kết quả này theo nguồn. Có kiểm thử riêng các mẫu 0, 3 và 4 dấu thăng.
+- Trước khi phóng ảnh, 28.425 pixel đen trung tính giữ nguyên, cả 2.479 pixel mực phủ hồng về mức đen 0 và 24.650 pixel nền hồng hai mức về trắng 255. Mẫu tổng hợp có phủ hồng và vàng khôi phục cả xám đậm với sai số tối đa 1 mức. [Ảnh vùng đầu khuông sau xử lý](tmp_out/s4c-check/PDFhavePinkHighlight1/header.png).
+- Khi máy thiếu RAM, lần thử vượt 120 giây đã trả đúng `E311_OMR_TIMEOUT` và tạo `diagnostic.json`. Sau khi điều chỉnh giới hạn CPU và GC của JVM, ảnh hồng chạy xong ngay cả khi còn khoảng 0,5 GiB RAM khả dụng. Tệp tạm của lần thử đầu bị Windows giữ log trước bản vá. Bộ duyệt tự động chặn thao tác xóa khoảng 0,9 MB theo chính sách tại `C:\Users\Le Hoang Dung\AppData\Local\Temp\s2m\d6ef11484664416799dda4995e9af18e`. Đã thêm kiểm thử dọn lại khi log bị khóa.
+
+### Lệnh kiểm chứng
+
+- `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s4c-check/g06` xuất 7 sự kiện, PPQN 960, sai lệch 0 ms.
+- `cd frontend` rồi `npm.cmd run build` đạt TypeScript strict và Vite, 2.276 mô-đun. `node --test tests/player.test.mjs tests/s3.sdk.mjs` đạt 11/11. Node có cảnh báo thử nghiệm về localStorage khi chạy ngoài trình duyệt.
+- `node tests/s4c.browser.mjs` với `S4C_URL` và `S4C_KEY` trỏ tới API cục bộ dùng thư mục thử riêng và phục vụ bản build. Chrome đã tải đủ sáu tệp có tên tiếng Việt, kiểm tra dữ liệu thực của hai bản MIDI, MXL, MusicXML, MEI, SVG. Đã thử menu 390 px, đồng hồ ở tab thứ hai, kết nối lại SSE và sao chép chẩn đoán E311 bằng sự kiện mô phỏng. Máy chưa cấu hình MuseScore CLI. Kiểm thử MSCZ dùng CLI giả lập, kiểm tra cả trường hợp ẩn định dạng.
+- `pip check` và Ruff trên các mô-đun S4C đều đạt. Micro-benchmark CPU mất khoảng 25 ms và tái dùng kết quả trong cùng worker.
+
+# Sheet2Midi · Lịch sử S4C trước bản vá
+
+**Đạt gate OMR S4C ngày 29/12/2026** trên Windows, Python 3.11.9, Audiveris 5.11.0 và HOMR 1.0.0 chạy CPU. Tên giai đoạn theo yêu cầu hiện tại. [PLAN.md](PLAN.md) vẫn ghi OMR là S4B.
+
+## Chạy và ghép trang
+
+- Worker local đã nối nhánh PDF và ảnh của `POST /api/v1/jobs` với S4A, hai bộ nhận dạng và bước ghép MusicXML trước sanitizer. Với nhiều ảnh, gửi `files[]` theo thứ tự đọc. Trong Python, dùng `OMRRouter().recognize_pages(job_id, pages)` từ `backend.pipeline.omr.router`. Đầu vào là các `RestoredPage` theo thứ tự, đầu ra là MusicXML partwise UTF-8 NFC. Có thể ghép trực tiếp các bản MusicXML dạng bytes bằng `stitch_pages(pages)`.
+- S4A đo khuông cho cả trang. Router tách hệ khi khoảng trống giữa hai khuông rộng ít nhất 7 khoảng dòng và tổng số hàng trắng đạt ít nhất một khoảng dòng. Vạch nối xuyên khoảng trống giữ các khuông cùng hệ. Nếu còn mơ hồ, router tính các khuông cùng hệ. Hệ trên hai khuông hoặc bất kỳ khuông một dòng nào dùng Audiveris. Một hoặc hai khuông năm dòng mỗi hệ dùng HOMR. Cả hai nhận PNG xám từ `gray_clean`.
+- Đặt `AUDIVERIS_CLI_PATH` trỏ tới Audiveris 5.11. CLI dùng thư mục UUID ASCII, tắt `indentations`, bật `oneLineStaves`, giới hạn JVM riêng cho tiến trình con bằng `-Xmx2G -XX:MaxMetaspaceSize=512m`. Quét đệ quy tất cả MXL theo thứ tự số của movement, kiểm tra ZIP và XML, bỏ đường dẫn TEMP khỏi metadata. Bộ lọc cho phép thêm đúng phiên bản 4.0.3 trong header PUBLIC Recordare của ProxyMusic, vẫn chặn ENTITY, SYSTEM và URL lạ.
+- Cấu hình `HOMR_PYTHON_PATH` trỏ tới `.venv-homr/Scripts/python.exe`. Trên máy này đã kiểm SHA-256 và chuẩn bị sáu mô hình CPU trong môi trường riêng. Có thể chuẩn bị trước trên máy mới với HOMR 1.0.0 bằng `.venv-homr/Scripts/python.exe -m homr.main --gpu no --no-title --init`. Khi xử lý job, gọi trực tiếp hàm nhận dạng, không tải mô hình. Nếu bỏ trống biến, tiến trình gọi cần có HOMR và các thư viện tương thích. Khi chạy trong tiến trình, chỉ kiểm tra hủy và thời hạn sau khi hàm nhận dạng trả về. Chế độ cô lập dùng `proc_guard` để dừng cả cây tiến trình, mặc định 180 giây mỗi trang.
+- Ghép part theo tên, ID rồi thứ tự. Quy đồng divisions bằng BCNN và Fraction, giữ đúng tham chiếu nhạc cụ và bộ gõ, khóa nhạc từng khuông, hóa biểu, số chỉ nhịp, tempo, tie và repeat. Chỉ gộp hai mảnh khi khớp đủ nhịp ở mọi bè và không có vạch chặn. Giữ riêng các movement. Khi biểu quyết hóa biểu, bỏ qua bè chuyển giọng và khóa bộ gõ. Nếu hòa phiếu, ưu tiên hóa biểu trước đó khi thuộc nhóm dẫn đầu.
+
+## Kiểm tra S4C
+
+| Lệnh hoặc phép thử | Kết quả |
+| --- | --- |
+| `.venv/Scripts/pytest.exe tests/test_s4c_omr_integration.py` | **31/31 qua trong 2,64 giây**. Dùng ảnh khuông dựng cục bộ, XML và ZIP thật. Mô phỏng biên gọi engine để kiểm tra cả tệp thường và mvt1, mvt2, mvt10, lỗi, timeout và hủy |
+| `.venv/Scripts/pytest.exe -q --tb=short` | **337/337 qua trong 53,11 giây**, không bỏ qua. Một cảnh báo Starlette về TestClient dùng httpx |
+| Hai ảnh liên tiếp qua TestClient, worker spawn và HOMR cô lập thật | COMPLETED trong 22,77 giây. MIDI, MXL, MEI và sync_map đều trả HTTP 200. 14 ô, 120 nốt và dấu lặng khớp MEI, 137 sự kiện MIDI sau lặp. CLI đọc lại MXL, PPQN 960, sai lệch tối đa 6,67 × 10⁻¹³ ms |
+| HOMR trong tiến trình và qua Python riêng trên cùng ảnh hai khuông | Khớp 57/57 nốt và dấu lặng ở 7 ô về cao độ, trường độ, bè và khuông. Thử trong tiến trình bằng Python của .venv-homr có thêm đường dẫn thư viện lõi cho lần chạy này |
+| Audiveris thật trên `tmp_samples/PDFhavePinkHighlight.png` | S4A đo 16 khuông. CLI nhận dạng trong khoảng 85 giây, xuất 6 part × 18 ô, 268 nốt và dấu lặng. Đã sửa tham chiếu bộ gõ chéo part và đồng bộ backup với dấu lặng trọn ô. Biên dịch 114 sự kiện, PPQN 3360, sai lệch tối đa 2,86 × 10⁻¹² ms |
+| Ghép đầu ra thật Audiveris và HOMR | 21 ô, 174 nốt và dấu lặng, qua sanitizer, XSD 4.0 và unfolder |
+| CLI g06, `npm.cmd run build` trong frontend, Ruff trên OMR và test S4C, `pip check`, `scripts/check_env.py` | g06 có 7 sự kiện và sai lệch 0 ms. TypeScript và Vite qua với 2.276 module, Vite 13,15 giây. Ruff qua, phụ thuộc hợp lệ, APP_MODE=local |
+
+Các phép đo thời gian MIDI kiểm tra độ đồng bộ sau biên dịch. Chưa có bản chép tay để đo độ chính xác nhận dạng. Ảnh highlight còn 27 cảnh báo trường độ và Verovio báo không hỗ trợ kiểu vạch `heavy-light`. Mẫu hai ảnh có một dấu luyến thiếu đầu ghép. Ca nhiều movement dùng đầu ra CLI mô phỏng. Chưa ghép các chú thích OCR S4B vào XML. Tệp dùng để kiểm tra nằm trong `tmp_out/s4c/` và được Git bỏ qua.
+
 # Sheet2Midi · S4B
 
 **Đạt gate OCR S4B local ngày 29/12/2026** trên Windows, Python 3.11.9 và ONNX Runtime CPU. Phạm vi lần này là OCR hai lượt và ghép văn bản vào bản nhạc. [PLAN.md](PLAN.md) còn gọi phần này là S4C. Chưa nối Audiveris, HOMR hoặc đổi đường xử lý PDF/ảnh trong API.

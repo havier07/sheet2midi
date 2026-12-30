@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { Sheet2MidiClient } from '../src/sdk/sheet2midiClient.ts'
+import { JobRequestError, Sheet2MidiClient } from '../src/sdk/sheet2midiClient.ts'
 
 test('SSE token, reconnect cursor, ETag fallback and If-Match',async t=>{
   const urls=[], calls=[]
@@ -44,4 +44,27 @@ test('SSE token, reconnect cursor, ETag fallback and If-Match',async t=>{
   assert.equal(calls[3].headers.get('If-Match'),'7')
   await client.cancelJob('abc')
   assert.equal(calls[4].method,'DELETE')
+})
+
+test('export keeps RFC 5987 Vietnamese names, API key and diagnostics',async t=>{
+  const client=new Sheet2MidiClient('https://example.invalid','test')
+  const name='Bản hòa tấu số 2_expressive.mid'
+  const detail={code:'E303',stage:'export',user_message:'Chưa có MuseScore.',context:{format:'mscz'}}
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(init.headers.get('X-API-Key'),'test')
+    assert.equal(init.cache,'no-store')
+    if(url.endsWith('/mscz')) return Response.json({detail},{status:404})
+    assert.equal(url,'https://example.invalid/api/v1/jobs/abc/export/expressive-midi')
+    return new Response('MThd',{headers:{
+      'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(name)
+    }})
+  })
+  const result=await client.exportScore('abc','expressive-midi')
+  assert.equal(result.filename,name)
+  assert.equal(await result.blob.text(),'MThd')
+  await assert.rejects(client.exportScore('abc','mscz'),error=>{
+    assert.ok(error instanceof JobRequestError)
+    assert.deepEqual(error.detail,detail)
+    return true
+  })
 })

@@ -7,6 +7,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def omr_deadline(page_count: int, configured_seconds: int = 180) -> int:
+    """Scale the historical default per job, respecting explicit CPU limits."""
+    if configured_seconds != 180:
+        return configured_seconds
+    return 90 + 30 * max(1, page_count)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8")
 

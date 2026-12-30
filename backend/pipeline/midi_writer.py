@@ -138,7 +138,7 @@ def encode_smf(ppqn, tracks) -> bytes:
     return bytes(output)
 
 
-def _parse_track(raw, allow_running):
+def _parse_track(raw, allow_running, *, importing=False):
     pos = tick = 0
     running = None
     while pos < len(raw):
@@ -168,6 +168,10 @@ def _parse_track(raw, allow_running):
             raise ValueError("Truncated SMF event")
         event = Event(tick, status, raw[pos:pos+size], meta)
         pos += size
+        if importing and meta in _TEXT:
+            # Text encodings in external MIDI are unspecified. No metadata
+            # is used to construct the score or filenames.
+            continue
         event.validate()
         yield event
         if meta == 0x2F:
@@ -177,14 +181,16 @@ def _parse_track(raw, allow_running):
     raise ValueError("Missing end of track")
 
 
-def read_smf(source: bytes | Path, *, allow_running=False) -> Smf:
+def read_smf(source: bytes | Path, *, allow_running=False, importing=False) -> Smf:
     raw = source.read_bytes() if isinstance(source, Path) else source
     if len(raw) < 14:
         raise ValueError("Truncated SMF header")
     magic, size, fmt, count, ppqn = unpack_from(">4sIHHH", raw)
-    if (magic, size, fmt) != (b"MThd", 6, 1) or not count or not 0 < ppqn < 32768:
+    format_ok = fmt == 1 or (importing and fmt == 0 and count == 1)
+    if (magic, size) != (b"MThd", 6) or not format_ok or not count or not 0 < ppqn < 32768:
         raise ValueError("Expected SMF format 1 with PPQN division")
     pos, tracks = 14, []
+    remaining = 500_000
     for _ in range(count):
         if pos + 8 > len(raw) or raw[pos:pos+4] != b"MTrk":
             raise ValueError("Missing MTrk")
@@ -192,7 +198,13 @@ def read_smf(source: bytes | Path, *, allow_running=False) -> Smf:
         pos += 8
         if pos + length > len(raw):
             raise ValueError("Truncated MTrk")
-        tracks.append(tuple(_parse_track(raw[pos:pos+length], allow_running)))
+        events = []
+        for event in _parse_track(raw[pos:pos+length], allow_running, importing=importing):
+            remaining -= 1
+            if importing and remaining < 0:
+                raise ValueError("Too many MIDI events")
+            events.append(event)
+        tracks.append(tuple(events))
         pos += length
     if pos != len(raw):
         raise ValueError("Trailing SMF data")

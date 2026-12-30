@@ -163,7 +163,10 @@ def ingest(source: bytes | Path, *, settings: Settings | None = None,
     try:
         raw = source.read_bytes() if isinstance(source, Path) else source
         kind = detect_format(raw)
-        if kind == "mxl":
+        if kind == "midi":
+            from .midi_importer import midi_to_musicxml
+            raw = midi_to_musicxml(raw)
+        elif kind == "mxl":
             raw = _from_mxl(raw)
         elif kind == "mei":
             raw = _from_mei(raw)

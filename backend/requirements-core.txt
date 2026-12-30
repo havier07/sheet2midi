@@ -14,4 +14,6 @@ python-multipart
 pydantic-settings>=2
 pytest
 httpx
+# Starlette TestClient now uses httpx2. Keep httpx for the S0 client contract.
+httpx2>=2.18.4,<3
 hypothesis

@@ -11,6 +11,7 @@ interface Props {
   seek: (ms: number) => void
   report: (message: string) => void
   pageChange: (value: string) => void
+  pageSvg?: (svg:string|undefined) => void
 }
 interface Layout { count: number; width: number; height: number; revision: number }
 type WorkerReply = {revision: number; error?: string; count: number; pages: number[]; page: number; svg: string}
@@ -75,7 +76,7 @@ const Page = memo(function Page({svg}: {svg: string}) {
   return <div ref={ref} className="engraving" dangerouslySetInnerHTML={{__html:svg}} />
 })
 
-export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange}: Props) {
+export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange, pageSvg}: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout,setLayout] = useState<Layout>()
   const [center,setCenter] = useState(1)
@@ -87,6 +88,9 @@ export default function CleanSheetView({score, title, zoom, clock, seek, report,
   const pending = useRef(new Set<number>())
   const windowPage = useRef(1)
   const revision = useRef(0)
+
+  // Export pristine Verovio output, before the playback highlights touch the DOM.
+  useEffect(()=>{pageSvg?.(svgs.get(center))},[center,svgs,pageSvg])
 
   useEffect(() => {
     const view = root.current!

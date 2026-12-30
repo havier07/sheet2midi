@@ -237,9 +237,11 @@ class SpatialClassifier:
             return None
         if header:
             return self._annotation(token, 1, "composer" if x > 0.66 else "title")
+        between = any(a.source_bbox[3] <= y <= b.source_bbox[1]
+                      and a.lines == b.lines == 5 for a, b in zip(self.staves, self.staves[1:]))
         if (
-            token.source_bbox[2] <= left + self.dx
-            and top - self.dy <= y <= bottom + self.dy
+            token.source_bbox[2] <= max(left, self.staves[0].source_bbox[0]) + self.dx
+            and (top - 2 * self.dy <= y <= bottom + 2 * self.dy or between)
             and (name in PROGRAMS or name in DRUMS or text.endswith("."))
         ):
             return self._annotation(token, 2, "instrument", staff)
@@ -260,7 +262,7 @@ class SpatialClassifier:
             if (
                 name in TEMPO
                 or any(term in TEMPO for term in name.split())
-                or regex.search(r"(?:[♩♪𝅘𝅥𝅘𝅥𝅮]|bpm|[Mm]\.?[Mm]\.?)\s*=?\s*\d+", text)
+                or regex.search(r"(?:[♩♪𝅘𝅥𝅘𝅥𝅮]|(?i:bpm)|[Mm]\.?[Mm]\.?|^[Jj]?\s*=)\s*=?\s*\d+", text)
             ):
                 return self._annotation(token, 3, "tempo", below)
             if _CHORD.fullmatch(text):

@@ -1,0 +1,174 @@
+"""Route S4A pages by the largest staff system and stitch in capture order."""
+from collections.abc import Iterable, Sized
+from dataclasses import replace
+from io import BytesIO
+from itertools import pairwise
+from typing import Literal
+
+from PIL import Image
+
+from backend.core.config import Settings, omr_deadline
+from backend.core.ports import OMREnginePort
+from backend.pipeline.preprocess import RestoredPage
+
+from . import OMRError
+from .audiveris_engine import AudiverisEngine
+from .homr_engine import HomrEngine
+from .stitcher import apply_page_context, count_systems, stitch_pages
+
+
+def _paired_rows(page):
+    """Locate repeated grand staves independently of the engine's print marks."""
+    rows = page.staves
+    if (not page.inverted or not page.staffspace or len(rows) < 4 or len(rows) % 2
+            or any(s.lines != 5 for s in rows)):
+        return []
+    height = len(page.gray_clean)
+    gaps = [(a.source_bbox[3] * height, b.source_bbox[1] * height) for a, b in pairwise(rows)]
+    inner = max(b - a for a, b in gaps[::2])
+    if min(b - a for a, b in gaps[1::2]) < max(1.5 * inner, 6 * page.staffspace):
+        return []
+    cuts = [0]
+    for a, b in gaps[1::2]:
+        # Prefer whitespace near the midpoint, away from ledger lines.
+        start, end = round((2*a+b)/3), round((a+2*b)/3)
+        density = (page.binary_wolf[start:end] == 0).sum(axis=1)
+        cuts.append(min(range(start, end), key=lambda y: (density[y-start], abs(2*y-a-b))))
+    return [*cuts, height]
+
+
+def _largest_system(page: RestoredPage) -> int:
+    """S4A has page-level boxes. Split only at clear inter-system whitespace.
+
+    A barline crossing the gap keeps staves together even on a widely spaced
+    system. For ambiguous layouts retain the conservative S4A page count.
+    """
+    if len(page.staves) <= 2 or not page.staffspace:
+        return len(page.staves)
+    height = page.binary_wolf.shape[0]
+    largest = size = 1
+    for above, below in pairwise(page.staves):
+        top = round(above.source_bbox[3] * height)
+        bottom = round(below.source_bbox[1] * height)
+        gap = page.binary_wolf[top:bottom]
+        if (bottom - top >= 7 * page.staffspace and
+                (gap.min(axis=1) > 0).sum() >= page.staffspace):
+            size = 1
+        else:
+            size += 1
+            largest = max(largest, size)
+    return largest
+
+
+def select_engine(page: RestoredPage) -> Literal["audiveris", "homr"]:
+    if not page.staves:
+        raise OMRError("E301", "No staves to recognize")
+    if any(staff.lines != 5 for staff in page.staves) or _largest_system(page) > 2:
+        return "audiveris"
+    return "homr"
+
+
+class OMRRouter:
+    def __init__(self, settings: Settings | None = None, *,
+                 audiveris: OMREnginePort | None = None, homr: OMREnginePort | None = None):
+        self.settings = settings or Settings()
+        # Enabling one-line percussion also enables Audiveris' drum head
+        # templates. Avoid that extra search for all-pitched systems.
+        self.pitched = audiveris or AudiverisEngine(self.settings, one_line_staves=False)
+        self.engines = {
+            "audiveris": audiveris or AudiverisEngine(self.settings),
+            "homr": homr or HomrEngine(self.settings),
+        }
+
+    @staticmethod
+    def _png(page, name, economical=False):
+        raster = Image.fromarray(page.gray_clean)
+        ratio = 1
+        # Direct SDK callers may supply a restored screenshot at native scale.
+        if (name == "audiveris" and page.source_kind == "screenshot"
+                and page.staffspace is not None and page.staffspace < 14):
+            if page.staffspace < 6:
+                raise OMRError("E202", "Staff spacing below 6px")
+            ratio = 18 / page.staffspace
+        if economical:
+            ratio = min(ratio * .8, 240 / page.effective_dpi) if page.effective_dpi else ratio * .8
+            if page.staffspace:
+                ratio = max(ratio, 6 / page.staffspace)
+        if ratio != 1:
+            raster = raster.resize(tuple(max(1, round(v * ratio)) for v in raster.size),
+                                   Image.Resampling.LANCZOS)
+        with raster, BytesIO() as image:
+            raster.save(image, format="PNG", **({"dpi": (240, 240)} if economical else {}))
+            return image.getvalue()
+
+    def _recognize(self, job_id, page, name, timeout, notify):
+        if name == "homr":
+            return self.engines[name].recognize(job_id, self._png(page, name), timeout_sec=timeout)
+        engine = self.pitched if all(s.lines == 5 for s in page.staves) else self.engines[name]
+        failures = []
+        for attempt in (1, 2):
+            if attempt == 2 and notify:
+                notify("Thử lại Audiveris ở chế độ tiết kiệm RAM")
+            try:
+                image = self._png(page, name, attempt == 2)
+                if isinstance(engine, AudiverisEngine):
+                    return engine.recognize_once(job_id, image, timeout_sec=timeout, low_memory=attempt == 2)
+                return engine.recognize(job_id, image, timeout_sec=timeout)
+            except OMRError as exc:
+                if exc.code not in {"E311", "E312"} and not (attempt == 2 and exc.code == "E301"):
+                    raise
+                failures.append(dict(exc.context, attempt=attempt, code=exc.code))
+            finally:
+                image = None
+        if notify:
+            notify("Chuyển sang HOMR dự phòng")
+        try:
+            return self.engines["homr"].recognize(job_id, self._png(page, "homr"), timeout_sec=timeout)
+        except OMRError as exc:
+            # Keep the original timeout or final crash for existing API consumers.
+            primary = failures[0] if failures[0]["code"] == "E311" else failures[-1]
+            context = dict(primary, engine="Audiveris", attempts=failures,
+                           fallback=dict(exc.context, engine="HOMR", code=exc.code))
+            raise OMRError(context.pop("code"), f"Audiveris failed twice, HOMR: {exc}", **context) from exc
+
+    def recognize_page(self, job_id: str, page: RestoredPage, *, page_count=1,
+                       before_fusion=None, notify=None) -> bytes:
+        timeout = omr_deadline(page_count, self.settings.omr_timeout_cpu_sec)
+        name = select_engine(page)
+        raw = self._recognize(job_id, page, name, timeout, notify)
+        cuts = _paired_rows(page)
+        if cuts and count_systems(raw) < len(cuts) - 1:
+            # An incomplete export need not be a prefix. Replace it as a
+            # whole, once, to prevent duplicated or reordered systems.
+            def strips():
+                for i, (top, bottom) in enumerate(pairwise(cuts)):
+                    if notify:
+                        notify(f"Khôi phục hệ khuông {i+1}/{len(cuts)-1}")
+                    strip = replace(page, gray_clean=page.gray_clean[top:bottom],
+                                    binary_wolf=page.binary_wolf[top:bottom],
+                                    staves=page.staves[2*i:2*i+2])
+                    yield self._recognize(job_id, strip, name, timeout, notify)
+
+            raw = stitch_pages(strips(), systems=True)
+            if count_systems(raw) < len(cuts)-1:
+                raise OMRError("E301", "Incomplete grand staff coverage")
+        if before_fusion:
+            before_fusion()
+        return apply_page_context(raw, page, job_id)
+
+    def recognize_pages(self, job_id: str, pages: Iterable[RestoredPage]) -> bytes:
+        count = len(pages) if isinstance(pages, Sized) else 1
+
+        def scores():
+            index = 0
+            for page in pages:
+                index += 1
+                if index > self.settings.max_pages_per_job:
+                    raise OMRError("E105", "Too many restored pages")
+                yield self.recognize_page(job_id, page, page_count=max(count, index))
+                del page
+
+        return stitch_pages(scores())
+
+    def cancel(self, job_id: str) -> bool:
+        return any(engine.cancel(job_id) for engine in self.engines.values())

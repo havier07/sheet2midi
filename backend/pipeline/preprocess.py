@@ -5,12 +5,13 @@ which is the coordinate frame shared by recognition, OCR and the editor.
 """
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 from io import BytesIO
-import json
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Literal
 
 import cv2
 import numpy as np
@@ -52,6 +53,7 @@ class RestoredPage:
     deskew_degrees: float
     text_boxes: tuple[TextBox, ...] = ()
     ocr_crops: tuple[OcrCrop, ...] = ()
+    effective_dpi: float | None = None
 
     @property
     def uvdoc_used(self) -> bool:
@@ -183,17 +185,32 @@ def _split_spread(rgb):
 
 
 def remove_highlights(rgb: np.ndarray) -> np.ndarray:
-    """Recover neutral luminance from a saturated overlay, including its ink."""
+    """Separate bright paper tints from ink, including anti-aliased edges."""
     gray = _gray(rgb)
-    lo, hi = rgb.min(axis=2), rgb.max(axis=2)
+    hue, saturation, hi = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
+    lo = rgb.min(axis=2)
     chroma = hi - lo
-    mask = chroma >= 30
+    # A translucent fill over white paper has high V. Its chroma stays
+    # constant over black ink but its saturation can reach 255 there.
+    tint = (hue <= 40) | (hue >= 145)
+    bright = tint & (hi >= 205) & (saturation >= 8) & (saturation <= 175)
+    paper = np.median(gray[chroma < 8]) if (chroma < 8).any() else np.median(gray)
+    if paper >= 245 and bright.any():
+        # Only invert colours actually observed on nearby tinted paper.
+        # This keeps neutral dark strokes byte-identical even inside a box.
+        nearby = cv2.dilate(bright.astype(np.uint8), np.ones((17, 17), np.uint8))
+        overlay = tint & (chroma >= 8) & (chroma <= 175) & (nearby != 0)
+        neutral = cv2.divide(lo, np.maximum(255 - chroma, 1), scale=255)
+        gray[overlay] = neutral[overlay]
+        gray[bright & (hi >= 252)] = 255
+        return gray
+    # On coloured paper or in dark mode infer the underlying paper level.
+    mask = tint & (chroma >= 30)
     if not mask.any():
         return gray
     # For saturated overlays, C = (1-alpha)*I + alpha*H and max(H)-min(H)=255.
     # Recover I at *every* pixel, including black or white strokes in the tint.
     neutral = cv2.divide(lo, np.maximum(255 - chroma, 1), scale=255)
-    paper = np.median(gray[~mask]) if not mask.all() else np.median(gray)
     dark = paper < 128
     # Interpolate paper from uncoloured neighbours across each highlight.
     # This also handles non-primary tints and fully saturated (opaque) fills.
@@ -275,7 +292,7 @@ def _warp(gray, points):
 
 def _line_slopes(gray):
     """Return line centres and end-to-end vertical drift in pixels."""
-    h, w = gray.shape
+    w = gray.shape[1]
     edges = cv2.Canny(cv2.GaussianBlur(gray, (3, 3), 0), 30, 90)
     lines = cv2.HoughLinesP(edges, 1, np.pi / 720, max(30, w // 14),
                             minLineLength=w * .23, maxLineGap=max(5, w // 70))
@@ -568,6 +585,38 @@ def sauvola_threshold(gray, staffspace: float | None = None):
     return np.where(gray < limit, np.uint8(0), np.uint8(255))
 
 
+def _dark_screen(gray):
+    """Keep title/credits. Trim only edge bands separated from the score."""
+    paper = int(np.median(gray))
+    ink = int(np.percentile(gray, .5))
+    if paper - ink >= 32:
+        lut = np.clip((np.arange(256) - ink) * 255 / (paper - ink), 0, 255)
+        gray = cv2.LUT(gray, lut.astype(np.uint8))
+    runs = _line_runs(gray)
+    groups = _groups(runs)
+    if not groups:
+        return gray
+    height = len(gray)
+    space = np.median([(runs[g+4][0] - runs[g][0]) / 4 for g in groups])
+
+    def trim(edge, margin):
+        limit = min(round(height * .09), int(margin - space * 3))
+        if limit <= 0:
+            return 0
+        marked = (edge[:limit] < 230).mean(axis=1)
+        for start, end in _runs(marked < .002):
+            if end - start >= space and start and start <= height * .045:
+                # Connected status bar or isolated navigation icons, with
+                # no broad title text. Preserve whitespace around the score.
+                if marked[:start].max() > .65 or marked[:start].max() < .22:
+                    return start
+        return 0
+
+    top = trim(gray, runs[groups[0]][0])
+    bottom = trim(gray[::-1], height - runs[groups[-1]+4][1])
+    return gray[top:height-bottom]
+
+
 def _restore(rgb, kind, sharpness, points, model):
     gray = remove_highlights(rgb)
     # On a photo, use the paper interior for polarity, excluding the desk.
@@ -578,6 +627,8 @@ def _restore(rgb, kind, sharpness, points, model):
     inverted = bool(np.median(region) < 128)
     if inverted:
         gray = 255 - gray
+        if kind == "screenshot" and points is None:
+            gray = _dark_screen(gray)
     if points is None:
         gray = gray[_complete_staff_rows(gray)]
     else:
@@ -597,19 +648,27 @@ def _restore(rgb, kind, sharpness, points, model):
 
 
 def _finish(gray, kind, sharpness, inverted, perspective, bend, method, angle,
-            text_boxes=(), ocr_crops=(), *, camera_source=None):
+            text_boxes=(), ocr_crops=(), *, camera_source=None, dpi=None):
     staves, space = _layout(gray)
     if camera_source is not None:
         gray = _camera_contrast(camera_source, gray, space or 20)
     if space is not None:
-        scale = 20 / space
+        # Work from the original pixels once, before binarization. Avoid
+        # enlarging screenshot aliasing into thick strokes on dense sheets.
+        dense = len(staves) > 2 or any(s.lines == 1 for s in staves)
+        target = 18 if kind == "screenshot" and dense and space < 14 else 20
+        scale = target / space
+        if dpi:
+            dpi *= scale
         h, w = gray.shape
         _check_size(round(w * scale), round(h * scale))
-        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
-        space *= gray.shape[0] / h
+        # Bicubic avoids a second dark ring on already inverted thin strokes.
+        kernel = cv2.INTER_CUBIC if inverted else cv2.INTER_LANCZOS4
+        gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=kernel)
+        space = target
     # Retain the binary_wolf field and filename for existing consumers.
     return RestoredPage(gray, sauvola_threshold(gray, space), staves, space, kind, sharpness,
-                        inverted, perspective, bend, method, angle, text_boxes, ocr_crops)
+                        inverted, perspective, bend, method, angle, text_boxes, ocr_crops, dpi)
 
 
 def preprocess_image(source, *, manual_corners=None, uvdoc_path=UVDOC) -> list[RestoredPage]:
@@ -632,14 +691,23 @@ def preprocess_pdf(source: bytes | str | Path, *, max_pages: int = 30) -> Iterat
     """Use native scans for CV. Keep vector text and preview in one coordinate frame."""
     for page in triage_pdf(source, max_pages=max_pages):
         if page.kind == "scan":
-            yield from preprocess_image(page.image)
+            restored_pages = preprocess_image(page.image)
+            del page
+            yield from restored_pages
+            del restored_pages
             continue
         gray = page.image
+        dpi = page.dpi
         # No cropping, rotation or dewarping of born-digital pages. Limit the
         # working set of the RLE pass on posters, keeping the full field of view.
         if max(gray.shape) > 4000:
             scale = 4000 / max(gray.shape)
+            dpi *= scale
             gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         sharpness = float(cv2.Laplacian(gray, cv2.CV_32F).var())
-        yield _finish(gray, "vector", sharpness, False, False, 0., "none", 0.,
-                      page.text_boxes, page.ocr_crops)
+        restored = _finish(gray, "vector", sharpness, False, False, 0., "none", 0.,
+                           page.text_boxes, page.ocr_crops, dpi=dpi)
+        # Release the full 300 DPI poster buffer before starting the JVM.
+        del page, gray
+        yield restored
+        del restored

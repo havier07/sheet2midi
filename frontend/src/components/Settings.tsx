@@ -27,6 +27,7 @@ export default function Settings({engine,clock,close}: {
       <button title="Đặt lại độ lệch" onClick={()=>{clock.offsetMs=0; setOffset(0)}}>{offset} ms</button>
     </div>
     <input className="full" type="range" aria-label="Độ lệch Bluetooth" min={-250} max={250} step={1}
+      style={{'--progress':(offset+250)/5+'%'} as React.CSSProperties}
       value={offset} onChange={e=>{clock.offsetMs=+e.target.value; setOffset(clock.offsetMs)}}/>
     <div className="row"><label>Máy đếm nhịp <input type="checkbox" checked={mix.metronome}
       onChange={e=>engine.configure({metronome:e.target.checked})}/></label>

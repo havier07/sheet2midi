@@ -73,7 +73,8 @@ def validate_zip(raw_bytes: bytes) -> list[str]:
 _SCORE_HEADER = re.compile(
     rb"""(?:\xef\xbb\xbf)?(?:\s++|<\?.*?\?>|<!--.*?-->)*+"""
     rb"""(?P<dtd><!DOCTYPE\s+score-(?P<kind>partwise|timewise)\s+PUBLIC\s+"""
-    rb"""(?P<q>["'])-//Recordare//DTD MusicXML [0-9]+\.[0-9]+ """
+    # ProxyMusic in Audiveris 5.11 includes its patch version in the public ID.
+    rb"""(?P<q>["'])-//Recordare//DTD MusicXML (?:[0-9]+\.[0-9]+|4\.0\.3) """
     rb"""(?P<title>Partwise|Timewise)//EN(?P=q)\s+"""
     rb"""(?P<u>["'])https?://www\.musicxml\.org/dtds/(?P=kind)\.dtd(?P=u)\s*>)""",
     re.DOTALL,
@@ -126,6 +127,7 @@ def safe_parse_xml(raw_bytes: bytes) -> etree._Element:
 def detect_format(raw_bytes: bytes) -> str:
     """Identify a format by content only. Full decoding belongs to ingestion."""
     for signature, kind in (
+        (b"MThd", "midi"),
         (b"%PDF-", "pdf"), (b"\x89PNG\r\n\x1a\n", "png"),
         (b"\xff\xd8\xff", "jpg"), (b"II*\x00", "tiff"), (b"MM\x00*", "tiff"),
         (b"II+\x00", "tiff"), (b"MM\x00+", "tiff"),

@@ -1,11 +1,16 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import StrEnum
 from fractions import Fraction
 from typing import Annotated, Literal
 from unicodedata import normalize
 
 from pydantic import (
-    BaseModel, BeforeValidator, ConfigDict, Field, NonNegativeInt, PositiveInt,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
     model_validator,
 )
 
@@ -32,6 +37,8 @@ class ErrorCode(StrEnum):
     E301_OMR_FAILED = "E301"
     E302_OMR_TIMEOUT = "E302"
     E303_ENGINE_UNAVAILABLE = "E303"
+    E311_OMR_TIMEOUT = "E311"
+    E312_OMR_CRASH = "E312"
     E401_INVALID_SCORE = "E401"
     E402_ID_BRIDGE_FAILED = "E402"
     E403_ROUND_TRIP_FAILED = "E403"
@@ -58,14 +65,36 @@ class StructuredError(Model):
     code: ErrorCode
     message: Text
     retryable: bool = False
+    subcode: Text = ""
+    stage: Text = "request"
+    user_message: Text = ""
+    user_action: Text = "Kiểm tra tệp nguồn và thử lại."
+    technical_detail: Text = ""
+    context: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def complete(self):
+        # Keep the S3 message field and old SQLite payloads readable.
+        self.user_message = self.user_message or self.message
+        self.subcode = self.subcode or self.code.name
+        return self
 
 
 class Job(Model):
     job_id: str
+    original_filename: Text = ""
     content_hash: Sha256
     status: JobStatus = JobStatus.QUEUED
     updated_at: datetime
     error: StructuredError | None = None
+
+
+class StageEstimate(Model):
+    stage: Text
+    label: Text
+    estimated_seconds: float = Field(ge=0)
+    elapsed_seconds: float = Field(ge=0)
+    status: Literal["pending", "running", "completed", "failed", "cancelled"]
 
 
 class ProgressEvent(Model):
@@ -76,7 +105,11 @@ class ProgressEvent(Model):
     progress: int = Field(ge=0, le=100)
     message: Text = ""
     error: StructuredError | None = None
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    total_estimated_seconds: float = Field(default=0, ge=0)
+    eta_seconds: float = Field(default=0, ge=0)
+    elapsed_seconds: float = Field(default=0, ge=0)
+    stage_estimates: list[StageEstimate] = Field(default_factory=list)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
 
 def exact_fraction(value) -> Fraction:

@@ -3,6 +3,33 @@ export interface Submission {
   sse_url:string
   status_url:string
   cache_hit:boolean
+  status?:Progress['status']
+  export_formats?:ExportFormat[]
+}
+export type ExportFormat='midi'|'expressive-midi'|'musicxml'|'mxl'|'mei'|'mscz'
+export interface JobDiagnostic {
+  code:string
+  subcode:string
+  stage:string
+  message:string
+  user_message:string
+  user_action:string
+  technical_detail:string
+  context:Record<string,unknown>
+}
+export class JobRequestError extends Error {
+  detail:JobDiagnostic
+  constructor(detail:JobDiagnostic) {
+    super(detail.user_message || detail.message)
+    this.detail=detail
+  }
+}
+export interface StageEstimate {
+  stage:string
+  label:string
+  estimated_seconds:number
+  elapsed_seconds:number
+  status:'pending'|'running'|'completed'|'failed'|'cancelled'
 }
 export interface Progress {
   job_id:string
@@ -11,7 +38,12 @@ export interface Progress {
   stage:string
   progress:number
   message:string
-  error?:{code:string;message:string}
+  error?:JobDiagnostic
+  created_at?:string
+  total_estimated_seconds?:number
+  elapsed_seconds?:number
+  eta_seconds?:number
+  stage_estimates?:StageEstimate[]
 }
 export interface JobOptions {
   idempotencyKey?:string
@@ -35,8 +67,8 @@ export class Sheet2MidiClient {
     const res=await fetch(this.baseUrl+path,{...init,headers})
     if(!res.ok && res.status!==304) {
       const detail=(await res.json().catch(()=>null))?.detail
-      throw new Error(detail?.code ? detail.code+' · '+detail.message :
-        res.status+' · '+(typeof detail==='string'?detail:res.statusText))
+      if(detail?.code) throw new JobRequestError(detail)
+      throw new Error(res.status+' · '+(typeof detail==='string'?detail:res.statusText))
     }
     return res
   }
@@ -97,6 +129,13 @@ export class Sheet2MidiClient {
 
   async cancelJob(id:string) {
     return (await this.request('/api/v1/jobs/'+encodeURIComponent(id),{method:'DELETE'})).json()
+  }
+
+  async exportScore(id:string, format:ExportFormat) {
+    const res=await this.request('/api/v1/jobs/'+encodeURIComponent(id)+'/export/'+format,
+      {cache:'no-store'})
+    const encoded=res.headers.get('Content-Disposition')?.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
+    return {blob:await res.blob(),filename:encoded?decodeURIComponent(encoded):undefined}
   }
 
   async patchScore(id:string, version:number, changes:unknown) {

@@ -1,10 +1,12 @@
 """One short-lived connection per operation, safe to pass adapters to spawn."""
-from contextlib import closing, contextmanager
-from datetime import datetime, timezone
-from pathlib import Path
+import logging
 import sqlite3
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
+from backend.core.errors import problem
 from backend.core.schemas import Job, JobStatus, ProgressEvent, StructuredError
 
 
@@ -46,7 +48,8 @@ class SQLiteJobStore(_Database):
         )""",
     )
 
-    def create_or_get(self, content_hash: str, key: str | None = None) -> tuple[Job, bool]:
+    def create_or_get(self, content_hash: str, key: str | None = None, *,
+                      original_filename="") -> tuple[Job, bool]:
         with self._connection(write=True) as db:
             if key:
                 prior = db.execute("SELECT content_hash FROM request_keys WHERE key=?", (key,)).fetchone()
@@ -60,8 +63,8 @@ class SQLiteJobStore(_Database):
                 if key:
                     db.execute("INSERT OR IGNORE INTO request_keys VALUES (?, ?)", (key, content_hash))
                 return Job.model_validate_json(row[0]), False
-            job = Job(job_id=uuid4().hex, content_hash=content_hash,
-                      updated_at=datetime.now(timezone.utc))
+            job = Job(job_id=uuid4().hex, content_hash=content_hash, original_filename=original_filename,
+                      updated_at=datetime.now(UTC))
             db.execute("INSERT INTO jobs VALUES (?, ?, ?)",
                        (job.job_id, job.status, job.model_dump_json()))
             db.execute("INSERT INTO job_cache VALUES (?, ?)", (content_hash, job.job_id))
@@ -83,6 +86,19 @@ class SQLiteJobStore(_Database):
             job = Job.model_validate_json(row[0])
             if job.status not in (JobStatus.RUNNING, JobStatus.QUEUED):
                 return False
+            if event.status == JobStatus.CANCELLED:
+                last = db.execute("SELECT payload FROM job_events WHERE job_id=? "
+                                  "ORDER BY seq_id DESC LIMIT 1", (event.job_id,)).fetchone()
+                if last:
+                    prior = ProgressEvent.model_validate_json(last[0])
+                    delta = max(0., (event.created_at-prior.created_at).total_seconds())
+                    event.elapsed_seconds = round(prior.elapsed_seconds + delta, 2)
+                    event.total_estimated_seconds = prior.total_estimated_seconds
+                    event.stage_estimates = prior.stage_estimates
+                    for row in event.stage_estimates:
+                        if row.status == "running":
+                            row.status = "cancelled"
+                            row.elapsed_seconds = round(row.elapsed_seconds + delta, 2)
             self._transition(db, job, event.status, event.error)
             SQLiteEventBus.append(db, event)
             return True
@@ -101,7 +117,7 @@ class SQLiteJobStore(_Database):
             raise ValueError("Cannot requeue an existing job")
         job.status = status
         job.error = error
-        job.updated_at = datetime.now(timezone.utc)
+        job.updated_at = datetime.now(UTC)
         db.execute("UPDATE jobs SET status=?, payload=? WHERE job_id=?",
                    (status, job.model_dump_json(), job.job_id))
         if status in (JobStatus.CANCELLED, JobStatus.FAILED):
@@ -116,16 +132,24 @@ class SQLiteJobStore(_Database):
                 raise KeyError(job_id)
             return self._transition(db, Job.model_validate_json(row[0]), JobStatus(status), error)
 
-    def recover_stale_jobs(self) -> int:
+    def recover_stale_jobs(self, storage=None) -> int:
         """Run once at local startup, before admitting jobs or starting workers."""
         with self._connection(write=True) as db:
             rows = db.execute("SELECT payload FROM jobs WHERE status IN (?, ?)",
                               (JobStatus.QUEUED, JobStatus.RUNNING)).fetchall()
             for (payload,) in rows:
-                job = self._transition(db, Job.model_validate_json(payload), JobStatus.FAILED, None)
+                error = problem("E303", subcode="E303_WORKER_INTERRUPTED", stage="worker",
+                                message="Máy chủ đã khởi động lại khi đang xử lý.",
+                                action="Tải lại tệp để bắt đầu một tác vụ mới.")
+                job = self._transition(db, Job.model_validate_json(payload), JobStatus.FAILED, error)
+                if storage:
+                    try:
+                        storage.put(f"{job.job_id}/diagnostic.json", error.model_dump_json(indent=2).encode())
+                    except OSError:
+                        logging.getLogger(__name__).exception("Cannot store diagnostic for %s", job.job_id)
                 if db.execute("SELECT 1 FROM sqlite_master WHERE name='job_events'").fetchone():
                     SQLiteEventBus.append(db, ProgressEvent(job_id=job.job_id, status=job.status,
-                        stage="FAILED", progress=100, message="Máy chủ đã khởi động lại."))
+                        stage="FAILED", progress=100, message=error.user_message, error=error))
             return len(rows)
 
 
@@ -141,6 +165,14 @@ class SQLiteEventBus(_Database):
     def publish(self, event: ProgressEvent) -> int:
         with self._connection(write=True) as db:
             return self.append(db, event)
+
+    def latest(self, job_id: str) -> ProgressEvent | None:
+        with self._connection() as db:
+            row = db.execute("SELECT seq_id, payload FROM job_events WHERE job_id=? "
+                             "ORDER BY seq_id DESC LIMIT 1", (job_id,)).fetchone()
+            if row:
+                return ProgressEvent.model_validate_json(row[1]).model_copy(update={"seq_id": row[0]})
+            return None
 
     @staticmethod
     def append(db, event: ProgressEvent) -> int:

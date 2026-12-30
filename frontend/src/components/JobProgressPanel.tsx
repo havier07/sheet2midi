@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, FileUp, GripVertical, X } from 'lucide-react'
-import { Sheet2MidiClient, type Progress } from '../sdk/sheet2midiClient'
+import { JobRequestError, Sheet2MidiClient, type Progress, type JobDiagnostic,
+  type ExportFormat, type StageEstimate } from '../sdk/sheet2midiClient'
 
 const steps=['Nhập tệp','Sơ xử lý','Nhận dạng','Ghép lời','Kiểm tra','Biên dịch','Hoàn tất']
 const stages=['INGESTION','PREPROCESSING','OMR_RECOGNITION','TEXT_AND_MERGE','SANITIZATION','COMPILATION']
@@ -9,7 +10,82 @@ type Props={
   initial:File[]
   apiKey:string
   close:()=>void
-  ready:(id:string,name:string,ctx:AudioContext|undefined,key:string)=>void
+  ready:(id:string,name:string,ctx:AudioContext|undefined,key:string,formats?:ExportFormat[])=>void
+}
+
+function duration(seconds:number) {
+  if(seconds>0 && seconds<1) return '<1s'
+  const s=Math.max(0,Math.ceil(seconds))
+  return s<60 ? s+'s' : Math.floor(s/60)+' phút '+String(s%60).padStart(2,'0')+'s'
+}
+
+const estimateTime=(s:number)=>'khoảng '+duration(s)
+
+function badge(row:StageEstimate,delta:number) {
+  const estimate=estimateTime(row.estimated_seconds)
+  const spent=row.elapsed_seconds+(row.status==='running'?delta:0)
+  if(row.status==='pending') return estimate
+  if(row.status==='running') {
+    const left=row.estimated_seconds-spent
+    return 'Đã '+duration(spent)+(left>0?' · Còn '+estimateTime(left):' · đang hoàn tất...')
+  }
+  return duration(spent)+' / '+estimate
+}
+
+function Timing({event}:{event:Progress}) {
+  const [now,setNow]=useState(Date.now)
+  const list=useRef<HTMLDivElement>(null)
+  const running=event.status==='running'
+  const rows=event.stage_estimates??[]
+  const active=rows.findIndex(r=>r.status==='running')
+  useEffect(()=>{
+    if(!running) return
+    setNow(Date.now())
+    const id=window.setInterval(()=>setNow(Date.now()),500)
+    return ()=>clearInterval(id)
+  },[running,event.seq_id])
+  useEffect(()=>{
+    const box=list.current
+    const item=box?.children[active] as HTMLElement|undefined
+    if(box && item) box.scrollTop=item.offsetTop-box.clientHeight/2+item.offsetHeight/2
+  },[active])
+  if(!rows.length) return null
+  const delta=running && event.created_at ? Math.max(0,(now-Date.parse(event.created_at))/1000) : 0
+  const left=(event.eta_seconds??0)-delta
+  const elapsed=(event.elapsed_seconds??0)+delta
+  const late=elapsed>=(event.total_estimated_seconds??Infinity) ||
+    (active>=0 && rows[active].elapsed_seconds+delta>=rows[active].estimated_seconds)
+  return <section className="jobTiming" aria-label="Thời gian xử lý">
+    <div className="jobTotals">
+      <span>Tổng dự kiến<strong>{estimateTime(event.total_estimated_seconds??0)}</strong></span>
+      <span>Đã chạy<strong>{duration(elapsed)}</strong></span>
+      <span>Còn lại<strong>{!running?'—':late || left<=0?'đang hoàn tất...':estimateTime(left)}</strong></span>
+    </div>
+    <div ref={list} className="jobPhases">{rows.map((row,i)=>
+      <div key={i} data-status={row.status}>
+        <span>{row.label}</span>
+        <span className="timeBadge" title={'Dự kiến '+duration(row.estimated_seconds)}>
+          {badge(row,delta)}
+        </span>
+      </div>)}</div>
+  </section>
+}
+
+function Diagnostic({detail}:{detail:JobDiagnostic}) {
+  const [copy,setCopy]=useState('Copy')
+  const data=JSON.stringify(detail,null,2)
+  async function copyDetail() {
+    try {await navigator.clipboard.writeText(data);setCopy('Đã sao chép')}
+    catch {setCopy('Hãy chọn và sao chép văn bản bên dưới')}
+  }
+  return <div className="diagnostic">
+    <div role="alert"><strong>{detail.user_message || detail.message}</strong>
+      <div>{detail.user_action}</div></div>
+    <details><summary>Chi tiết kỹ thuật</summary>
+      <button onClick={copyDetail}>{copy}</button>
+      <pre>{data}</pre>
+    </details>
+  </div>
 }
 
 export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
@@ -19,11 +95,16 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
   const [job,setJob]=useState('')
   const [log,setLog]=useState<Progress[]>([])
   const [error,setError]=useState('')
+  const [diagnostic,setDiagnostic]=useState<JobDiagnostic>()
   const [cache,setCache]=useState(false)
   const input=useRef<HTMLInputElement>(null)
+  const history=useRef<HTMLDivElement>(null)
   const dialog=useRef<HTMLDialogElement>(null)
   const cleanup=useRef(()=>{})
   const current=log.at(-1)
+  useEffect(()=>{
+    if(history.current) history.current.scrollTop=history.current.scrollHeight
+  },[log.length])
   const step=current?.status.startsWith('completed')?6:stages.indexOf(
     log.filter(e=>e.status==='running').at(-1)?.stage??'')
   useEffect(()=>{
@@ -31,9 +112,17 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
     modal.showModal()
     return ()=>{cleanup.current();modal.close()}
   },[])
+  function dismiss() {
+    const modal=dialog.current
+    if (!modal || busy) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return close()
+    modal.inert=true
+    modal.animate([{opacity:1},{opacity:0,transform:'translateY(6px) scale(.985)'}],
+      {duration:120,easing:'ease-in',fill:'forwards'}).onfinish=close
+  }
   function choose(list:FileList|null) {
     if(list?.length && !busy) {
-      setFiles(Array.from(list));setError('');setLog([]);setCache(false)
+      setFiles(Array.from(list));setError('');setDiagnostic(undefined);setLog([]);setCache(false)
     }
   }
   function move(from:number,to:number) {
@@ -44,19 +133,23 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
   }
   async function start() {
     cleanup.current()
-    setBusy(true);setError('');setLog([]);setCache(false);setJob('')
+    setBusy(true);setError('');setDiagnostic(undefined);setLog([]);setCache(false);setJob('')
     const client=new Sheet2MidiClient('',key)
     const controller=new AbortController()
     let ctx:AudioContext|undefined
     let stop=()=>{}
     let timer:number|undefined
     cleanup.current=()=>{
+      if(controller.signal.aborted) return
       controller.abort();stop();clearTimeout(timer)
-      void ctx?.close()
+      if(ctx && ctx.state!=='closed') void ctx.close()
+      ctx=undefined
     }
     function fail(e:Error) {
       if(controller.signal.aborted) return
-      cleanup.current();setBusy(false);setError(e.message)
+      cleanup.current();setBusy(false)
+      if(e instanceof JobRequestError) setDiagnostic(e.detail)
+      else setError(e.message)
     }
     try {
       // Unlock audio from the upload click before the network round trip.
@@ -66,36 +159,41 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
       } catch { /* Conversion is available even without Web Audio. */ }
       const info=await client.submitJob(files.length===1?files[0]:files,{signal:controller.signal})
       if(controller.signal.aborted) return
-      setJob(info.job_id);setCache(info.cache_hit)
+      // Multiple tabs can join a single queued or running job. Keep the
+      // countdown visible until the shared result actually exists.
+      const complete=info.cache_hit && info.status?.startsWith('completed')
+      setJob(complete?'':info.job_id);setCache(!!complete)
       const queue:Progress[]=[]
       function display() {
         const event=queue.shift()
         timer=undefined
         if(!event) return
-        setLog(prev=>[...prev,event])
+        setLog(prev=>prev.at(-1)?.message===event.message && prev.at(-1)?.stage===event.stage
+          ? [...prev.slice(0,-1),event] : [...prev,event])
         if(event.status==='failed' || event.status==='cancelled') {
-          fail(new Error(event.error?event.error.code+' · '+event.error.message:'Đã hủy tác vụ.'))
+          fail(event.error?new JobRequestError(event.error):new Error('Đã hủy tác vụ.'))
         } else if(event.status==='completed' || event.status==='completed_with_warnings') {
           setJob('')
           timer=window.setTimeout(()=>{
             const audio=ctx
             ctx=undefined
-            ready(info.job_id,files[0].name.normalize('NFC'),audio,key)
+            ready(info.job_id,files[0].name.normalize('NFC'),audio,key,info.export_formats)
           },450)
-        } else timer=window.setTimeout(display,140)
+        } else timer=window.setTimeout(display,queue.length>7?0:140)
       }
       stop=client.subscribeProgress(info,event=>{
+        if(complete && event.status==='running') return
         queue.push(event)
         if(timer===undefined) display()
       },fail)
     } catch(e) {fail(e as Error)}
   }
   return <dialog ref={dialog} className="jobPanel" aria-label="Nhập bản nhạc"
-    onCancel={e=>{e.preventDefault();if(!busy) close()}}
+    onCancel={e=>{e.preventDefault();dismiss()}}
     onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
     onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files)}}>
     <div className="row"><h2>Nhập bản nhạc</h2>
-      <button disabled={busy} title="Đóng" onClick={close}><X/></button></div>
+      <button disabled={busy} title="Đóng" onClick={dismiss}><X/></button></div>
     <input hidden multiple type="file" ref={input} onChange={e=>{choose(e.target.files);e.target.value=''}}/>
     {!busy && <button className="fileZone" onClick={()=>input.current?.click()}>
       <FileUp/>Chọn hoặc thả một bản nhạc hay nhiều ảnh</button>}
@@ -111,14 +209,17 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
         <button title="Đưa xuống" disabled={busy||i===files.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></button>
       </>}
     </li>)}</ol>}
-    {!busy && <small>MusicXML, MXL, MEI, ABC, Kern, MuseScore. PDF và ảnh có thể sắp trang, nhận dạng từ S4.</small>}
+    {!busy && <small>Hỗ trợ MIDI (.mid, .midi), MusicXML, MXL, MEI, ABC, Kern, MuseScore, PDF và ảnh. Kéo ảnh để sắp xếp thứ tự trang.</small>}
     {(busy||log.length>0) && <>
       <div className="row"><strong>{cache?'Đã có trong bộ nhớ đệm':'Tiến trình'}</strong>
         <b>{current?.progress??0}%</b></div>
       <div className="jobTrack"><div style={{width:(current?.progress??0)+'%'}}/></div>
       <div className="jobSteps">{steps.map((name,i)=><span key={name} aria-current={i<=step}>{name}</span>)}</div>
-      <div role="log">{log.map(e=><div key={e.stage}>{e.progress}% · {e.message}</div>)}</div>
+      {current && !cache && <Timing event={current}/>}
+      {!current && busy && <p>{job?'Đang chờ lượt xử lý…':'Đang tải tệp…'}</p>}
+      <div role="log" ref={history}>{log.map((e,i)=><div key={e.seq_id??i}>{e.progress}% · {e.message}</div>)}</div>
     </>}
+    {diagnostic && <Diagnostic detail={diagnostic}/>}
     {error && <p role="alert">{error}</p>}
     <div className="row">
       <input type="password" placeholder="Khóa API (nếu có)" aria-label="Khóa API"

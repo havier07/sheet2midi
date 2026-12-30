@@ -106,9 +106,9 @@ def test_screenshot_preview_no_uvdoc(monkeypatch, tmp_path):
         if staff["lines"] == 5:
             # Locate all five ink ridges again in the saved pixels.
             profile = strip.mean(axis=1)
-            centers = [chunk.argmin() + start for start, chunk in
-                       ((i, profile[i:i + 12]) for i in range(0, 81, 20))]
-            assert 18 <= np.mean(np.diff(centers)) <= 22
+            assert page.staffspace == 18
+            centers = [profile[i:i + 9].argmin() + i for i in range(0, 73, 18)]
+            assert 17 <= np.mean(np.diff(centers)) <= 19
 
 
 def _inclination(gray):

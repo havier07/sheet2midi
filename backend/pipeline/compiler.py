@@ -66,7 +66,7 @@ def _sync(written: WrittenMidi, bridge, performance, root, version):
                        mei_id_to_page=bridge.mei_id_to_page, musicxml_to_mei=bridge.mei_ids,
                        lyric_id_to_mei_syl_id=bridge.mei_syl_ids,
                        mei_syl_id_to_lyric_id={v: k for k, v in bridge.mei_syl_ids.items()},
-                       warnings=performance.warnings)
+                       warnings=[*bridge.warnings, *performance.warnings])
 
     def interval(start, end):
         return dict(start_tick=start, end_tick=end, start_ms=float(clock.ms(start)),
@@ -179,9 +179,10 @@ class DeterministicMidiCompiler:
         clean = DeterministicSanitizer().sanitize(raw)
         return self.compile_clean(clean, out_dir, score_version=score_version)
 
-    def compile_clean(self, clean: bytes, out_dir: Path | str, *, score_version=1, player=False) -> Compilation:
+    def compile_clean(self, clean: bytes, out_dir: Path | str, *, score_version=1,
+                      player=False, omr=False) -> Compilation:
         """Compile MusicXML already validated by the job sanitizer."""
-        bridge = build_bridge(clean)
+        bridge = build_bridge(clean, omr=omr)
         score = ScoreUnfolder().unfold(clean, mei_ids=bridge.mei_ids, mei_syl_ids=bridge.mei_syl_ids)
         names = {p.get("id"): p.findtext("part-name") or p.get("id")
                  for p in score.root.iterfind("part-list/score-part")}

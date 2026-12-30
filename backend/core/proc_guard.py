@@ -1,11 +1,11 @@
 """Run local CLI tools without a shell. Cancellation is local to the owning worker."""
-from collections.abc import Sequence
 import math
 import os
-from pathlib import Path
 import signal
 import subprocess
 import tempfile
+from collections.abc import Sequence
+from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
@@ -80,7 +80,7 @@ class _ProcessTree:
                     subprocess.run(
                         ["taskkill.exe", "/F", "/T", "/PID", str(self.process.pid)],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+                        timeout=5, creationflags=subprocess.CREATE_NO_WINDOW, check=False,
                     )
             except (OSError, subprocess.TimeoutExpired):
                 pass  # Fall through to the kernel job.
@@ -117,7 +117,7 @@ def cancel_job(job_id: str) -> bool:
 
 
 def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
-                cwd: Path | None = None) -> subprocess.CompletedProcess:
+                cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """One active command per job. Capture output without pipe backpressure."""
     if (not math.isfinite(timeout_sec) or timeout_sec <= 0
             or not job_id or not args or isinstance(args, (str, bytes))):
@@ -127,9 +127,10 @@ def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
             if job_id in _active:
                 raise ValueError("Job already has an active process")
             proc = subprocess.Popen(
-                list(args), cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                list(args), cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                 start_new_session=os.name != "nt",
-                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+                creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                               if os.name == "nt" else 0),
             )
             tree = _active[job_id] = _ProcessTree(proc)
         try:
@@ -141,6 +142,8 @@ def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
                     tree.kill()
         if tree.cancelled:
             raise JobCancelled(job_id)
-        out.seek(0)
-        err.seek(0)
+        # External OCR engines can print a transcription for every glyph.
+        # Bound log memory even if the child unexpectedly floods stderr.
+        for stream in (out, err):
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 1024 * 1024))
         return subprocess.CompletedProcess(proc.args, proc.returncode, out.read(), err.read())

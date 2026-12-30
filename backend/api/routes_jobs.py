@@ -3,7 +3,9 @@ import hashlib
 import json
 import re
 from contextlib import asynccontextmanager
+from subprocess import TimeoutExpired
 from time import monotonic
+from zipfile import BadZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -13,9 +15,23 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from backend.adapters.local.worker_tasks import IMAGES
 from backend.core.errors import problem
 from backend.core.schemas import JobStatus
-from backend.core.security import (SecurityError, detect_format, safe_relative_path,
-                                   sign_stream_token, validate_webhook_url_ssrf, verify_stream_token)
+from backend.core.security import (
+    SecurityError,
+    detect_format,
+    safe_relative_path,
+    sign_stream_token,
+    validate_webhook_url_ssrf,
+    verify_stream_token,
+)
 from backend.pipeline.compiler import CompilerConfig
+
+from .exports import (
+    FORMATS,
+    available_formats,
+    download_headers,
+    export_mscz,
+    unpack_score,
+)
 
 router = APIRouter(prefix="/api/v1/jobs")
 ACTIVE = {JobStatus.QUEUED, JobStatus.RUNNING}
@@ -44,6 +60,9 @@ def prepare(pages, multi, corners, options, webhook):
     except (ValueError, TypeError, OverflowError):
         reject()
     digest = hashlib.sha256(metadata)
+    if kinds[0] in IMAGES or kinds[0] == "pdf":
+        # Old OMR artifacts lack the staff grouping and OCR performance marks.
+        digest.update(b"omr-s4c-page-recovery-v3\0")
     for data in pages:
         digest.update(len(data).to_bytes(8, "big"))
         digest.update(data)
@@ -110,7 +129,9 @@ async def submit(request: Request):
     if webhook and not config.webhook_secret.get_secret_value():
         reject()
     try:
-        job, created = await asyncio.to_thread(state.jobs.create_or_get, digest, key)
+        filename = (files[0].filename or "").replace("\\", "/").split("/")[-1]
+        job, created = await asyncio.to_thread(state.jobs.create_or_get, digest, key,
+                                               original_filename=filename)
     except ValueError:
         reject("E106", 409)
     jid = job.job_id
@@ -121,7 +142,7 @@ async def submit(request: Request):
     base = f"/api/v1/jobs/{jid}"
     token = sign_stream_token(jid, state.secret)
     return {"job_id": jid, "status_url": base, "sse_url": f"{base}/events?token={token}",
-            "cache_hit": not created}
+            "status": job.status, "cache_hit": not created, "export_formats": available_formats(config)}
 
 
 async def lookup(state, jid):
@@ -135,12 +156,13 @@ async def lookup(state, jid):
 async def status(request: Request, job_id: str):
     state = request.app.state
     job = await lookup(state, job_id)
-    events = await asyncio.to_thread(state.events.read, job_id)
+    event = await asyncio.to_thread(state.events.latest, job_id)
     data = job.model_dump(mode="json")
-    if events:
-        data.update(events[-1].model_dump(mode="json"))
+    if event:
+        data.update(event.model_dump(mode="json"))
     else:
         data.update(stage="QUEUED", progress=0, message="Đang chờ")
+    data["export_formats"] = available_formats(state.config) if data["status"] in SUCCESS else []
     body = json.dumps(data).encode()
     tag = '"' + hashlib.sha256(body).hexdigest() + '"'
     headers = {"ETag": tag, "Cache-Control": "no-cache"}
@@ -160,6 +182,10 @@ async def cancel(request: Request, job_id: str):
 async def artifact(request: Request, job_id: str, filename: str):
     state = request.app.state
     job = await lookup(state, job_id)
+    if filename == "diagnostic.json" and job.status == JobStatus.FAILED:
+        diagnostic = state.storage._path(f"{job_id}/diagnostic.json")
+        if diagnostic.is_file():
+            return FileResponse(diagnostic, filename=filename, headers={"Cache-Control": "no-store"})
     if (job.status not in SUCCESS or not safe_relative_path(filename)
             or not re.fullmatch(r"output(?:_strict)?\.mid|output\.mei|clean\.mxl|(?:sync_map|timeline)\.json|stems/[^/\\]+\.mid", filename)):
         raise HTTPException(404)
@@ -170,6 +196,32 @@ async def artifact(request: Request, job_id: str, filename: str):
     if not path.is_file():
         raise HTTPException(404)
     return FileResponse(path, filename=path.name)
+
+
+@router.get("/{job_id}/export/{format}")
+async def export_score(request: Request, job_id: str, format: str):
+    state = request.app.state
+    job = await lookup(state, job_id)
+    if job.status not in SUCCESS or format not in available_formats(state.config):
+        raise HTTPException(404, detail=problem("E303", stage="export").model_dump())
+    artifact_name, suffix, mime = FORMATS[format]
+    try:
+        path = state.storage._path(f"{job_id}/{artifact_name}")
+        if not path.is_file():
+            raise HTTPException(404)
+        headers = download_headers(job.original_filename, suffix)
+        if format == "musicxml":
+            data = await asyncio.to_thread(unpack_score, path)
+        elif format == "mscz":
+            async with state.musescore:
+                data = await asyncio.to_thread(export_mscz, path, state.config.musescore_cli_path)
+        else:
+            return FileResponse(path, media_type=mime, headers=headers)
+    except (OSError, TimeoutExpired, ValueError, BadZipFile, KeyError) as exc:
+        code = "E303" if format == "mscz" else "E401"
+        raise HTTPException(502, detail=problem(code, stage="export", detail=type(exc).__name__,
+                                               context={"format": format}).model_dump()) from exc
+    return Response(data, media_type=mime, headers=headers)
 
 
 @router.get("/{job_id}/events")
@@ -196,6 +248,10 @@ async def events(request: Request, job_id: str, token: str = "", after_id: int =
                 yield f"id: {cursor}\ndata: {item.model_dump_json()}\n\n"
                 if item.status not in ACTIVE:
                     return
+            if len(batch) == 100:
+                # A completed multipage job may have several replay batches
+                # of ETA ticks before its terminal event.
+                continue
             if job.status not in ACTIVE:
                 return
             if monotonic() >= ping:

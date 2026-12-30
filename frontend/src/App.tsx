@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import JobProgressPanel from "./components/JobProgressPanel"
-import { FileUp, AudioLines, Check, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
+import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
+import { printScore } from './printScore'
+import { FileUp, Check, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
@@ -33,11 +35,21 @@ export default function App() {
   return <Library/>
 }
 
+type Loaded={name:string;ctx?:AudioContext;key:string;formats?:ExportFormat[]}
+
+function saveBlob(blob:Blob,name:string) {
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(blob)
+  a.download=name
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+
 function Library() {
   const [id,setId] = useState('study')
   const [revision,bump]=useState(0)
   const [upload,setUpload]=useState<File[]>()
-  const [loaded,setLoaded]=useState<{name:string;ctx?:AudioContext;key:string}>()
+  const [loaded,setLoaded]=useState<Loaded>()
   const [gp,setGp]=useState<File>()
   const [drag,setDrag]=useState(false)
   const input=useRef<HTMLInputElement>(null)
@@ -56,8 +68,8 @@ function Library() {
     <input hidden type="file" accept={extensions} ref={input} onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/>
     {drag && <div className="drop">Thả bản nhạc hoặc các trang ảnh</div>}
     {upload && <JobProgressPanel initial={upload} apiKey={loaded?.key??''}
-      close={()=>setUpload(undefined)} ready={(job,name,ctx,key)=>{
-        setUpload(undefined);setGp(undefined);setLoaded({name,ctx,key});setId(job);bump(n=>n+1)
+      close={()=>setUpload(undefined)} ready={(job,name,ctx,key,formats)=>{
+        setUpload(undefined);setGp(undefined);setLoaded({name,ctx,key,formats});setId(job);bump(n=>n+1)
       }}/>}
     {gp ? <GuitarProViewer key={gp.name+gp.lastModified+gp.size} file={gp} close={()=>setGp(undefined)}/>
       : <Player id={id} key={id+revision} select={setId}
@@ -65,7 +77,7 @@ function Library() {
   </div>
 }
 
-type LibraryProps={select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:{name:string;ctx?:AudioContext;key:string}}
+type LibraryProps={select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:Loaded}
 function Player({id,select,openGp,openJob,loaded}:LibraryProps & {id:string}) {
   const [score,setScore] = useState<Score>()
   const [error,setError] = useState('')
@@ -92,7 +104,22 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
   const clock = useMemo(()=>new AudioClockMaster(score.sync,score.tracks),[score])
   const [zoom,setZoom] = useState(100)
   const [pages,setPages] = useState('')
-  const [panel,open] = useState('')
+  const [svg,setSvg]=useState<string>()
+  const [panel,setPanel] = useState('')
+  const [exiting,setExiting] = useState(false)
+  function open(next:string) {
+    if (!next && panel && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setExiting(true)
+      return
+    }
+    setExiting(false)
+    setPanel(next)
+  }
+  useEffect(()=>{
+    if (!exiting) return
+    const timer=setTimeout(()=>{setPanel('');setExiting(false)},125)
+    return ()=>clearTimeout(timer)
+  },[exiting])
   const [karaoke,setKaraoke] = useState(!!score.sync.lyrics.length)
   const [sheet,setSheet] = useState('Đang nạp Verovio WASM…')
   const [loading,setLoading] = useState(false)
@@ -121,12 +148,15 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
       last = now
       const t = engine.counting ? time : clamp(time,0,duration)
       const label = timestamp(t)
-      if (current.current!.value !== label) current.current!.value = label
+      // A scheduled audio frame can land between replacing the score's
+      // controls and the effect cleanup that stops the old clock.
+      const output = current.current, input = slider.current
+      if (!output || !input) return
+      if (output.value !== label) output.value = label
       const value = String(Math.max(0,Math.round(t)))
-      const input = slider.current!
       if (input.value !== value || input.dataset.last !== value) {
         input.value = input.dataset.last = value
-        input.style.setProperty('--progress',100*+value/duration+'%')
+        input.style.setProperty('--progress',100*+value/Math.max(1,duration)+'%')
       }
       if (peak.current) peak.current.value = engine.playing ? engine.level() : 0
       if (countdown.current) countdown.current.textContent = 'Đếm vào  '+(t/1000).toFixed(1)+' s'
@@ -169,15 +199,25 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
     setError('')
     try {
       const blob = await engine.wav()
-      const a = document.createElement('a')
-      a.href = URL.createObjectURL(blob)
-      a.download = title+'.wav'
-      a.click()
-      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+      saveBlob(blob,baseName+'.wav')
     } catch(e) { setError('Không thể xuất WAV · '+String(e)) }
     finally { setRendering(false) }
   }
   const title=loaded?.name??pieces[score.id]??score.id
+  const baseName=loaded?title.replace(/\.[^.]+$/,'') || 'sheet':title
+  const [exporting,setExporting]=useState(false)
+  async function exportScore(format:ExportFormat) {
+    if(!loaded) return
+    setExporting(true);setError('')
+    try {
+      const {blob}=await new Sheet2MidiClient('',loaded.key).exportScore(score.id,format)
+      // A cached job may have been submitted under a different filename.
+      const suffix=format==='midi'?'.mid':format==='expressive-midi'?'_expressive.mid':'.'+format
+      saveBlob(blob,baseName+suffix)
+      open('')
+    } catch(e) {setError('Không tải được tệp · '+String(e))}
+    finally {setExporting(false)}
+  }
   async function authorizedDownload(e:React.MouseEvent<HTMLAnchorElement>) {
     if(!loaded?.key) return
     e.preventDefault()
@@ -185,19 +225,16 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
     try {
       const res=await fetch(url,{headers:{'X-API-Key':loaded.key}})
       if(!res.ok) throw new Error(String(res.status))
-      const a=document.createElement('a')
-      a.href=URL.createObjectURL(await res.blob())
-      a.download=url.split('/').at(-1)!
-      a.click()
-      setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+      saveBlob(await res.blob(),url.split('/').at(-1)!)
     } catch(e) {setError('Không tải được tệp · '+String(e))}
   }
-  const menu = (name:string) => open(panel===name?'':name)
+  const menu = (name:string) => open(panel===name && !exiting?'':name)
   const message = error || sheet || (font ? 'Đang nạp SoundFont…' : loading ? 'Đang khởi tạo âm thanh…' : rendering ? 'Đang kết xuất WAV…':'')
-  return <main className={select?'studio':'embed'} onPointerDown={e=>{if (!(e.target as Element).closest('.popup,[aria-expanded]')) open('')}}>
+  return <main className={select?'studio':'embed'} data-closing={exiting}
+    onPointerDown={e=>{if (!(e.target as Element).closest('.popup,[aria-expanded]')) open('')}}>
     {!select && <EmbedControls engine={engine} clock={clock} play={toggle} error={error}/>}
     {select && <header>
-      <div className="brand"><AudioLines size={25} strokeWidth={2.5}/><strong>Sheet2Midi</strong></div>
+      <div className="brand"><img src="/favicon.svg" width="30" height="30" alt=""/><strong>Sheet2Midi</strong></div>
       <div className="picker">
         <button aria-expanded={panel==='pieces'} onClick={()=>menu('pieces')} title="Chọn bản nhạc">
           <FileMusic size={17}/><span>{title}</span><ChevronDown size={15}/>
@@ -219,14 +256,39 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
       <div className="right">
         <span className="pagesLabel">Trang {pages}</span>
         <span className="fps" ref={fps}>— FPS</span>
-        <button className="download" title="Tải xuống" aria-expanded={panel==='export'} onClick={()=>menu('export')}>
-          <Download/><span>Tải xuống</span><ChevronDown size={14}/>
+        <button className="download" title="Tải về" aria-expanded={panel==='export'} onClick={()=>menu('export')}>
+          <Download/><span>Tải về</span><ChevronDown size={14}/>
         </button>
         {panel==='export' && <section className="popup export">
-          <h2>Tải xuống</h2>
-          <a download onClick={authorizedDownload} href={score.base+'output.mid'}>MIDI · Expressive</a>
-          <a download onClick={authorizedDownload} href={score.base+'output_strict.mid'}>MIDI · Quantized</a>
+          <h2>Tải về</h2>
+          {loaded ? <>
+            <button disabled={exporting} onClick={()=>exportScore('expressive-midi')}>MIDI · Expressive</button>
+            <button disabled={exporting} onClick={()=>exportScore('midi')}>MIDI · Quantized</button>
+          </> : <>
+            <a download href={score.base+'output.mid'}>MIDI · Expressive</a>
+            <a download href={score.base+'output_strict.mid'}>MIDI · Quantized</a>
+          </>}
           <button onClick={download} disabled={rendering}>WAV · Bản gốc</button>
+          <h2>Bản nhạc</h2>
+          <button disabled={exporting} onClick={async()=>{
+            open('');setExporting(true);setError('')
+            try {await printScore(score.mei,baseName)}
+            catch(e) {setError('Không thể in PDF · '+String(e))}
+            finally {setExporting(false)}
+          }}>.pdf (Bản in Clean Sheet)</button>
+          {loaded && <>
+            <button disabled={exporting} onClick={()=>exportScore('mxl')}>MusicXML nén · .mxl</button>
+            <button disabled={exporting} onClick={()=>exportScore('musicxml')}>MusicXML · .musicxml</button>
+            <button disabled={exporting} onClick={()=>exportScore('mei')}>MEI · .mei</button>
+            {loaded.formats?.includes('mscz') &&
+              <button disabled={exporting} onClick={()=>exportScore('mscz')}>MuseScore · .mscz</button>}
+          </>}
+          {!loaded && <a download href={score.base+'output.mei'}>MEI · .mei</a>}
+          <button disabled={!svg} onClick={()=>{
+            if(svg) saveBlob(new Blob([svg],{type:'image/svg+xml;charset=utf-8'}),
+              baseName+(pages.endsWith(' / 1')?'':'-trang-'+parseInt(pages))+'.svg')
+            open('')
+          }}>SVG · Trang {pages}</button>
           <h2>Từng bè MIDI</h2>
           {score.meta.stems.map((name,i)=><a key={i} download onClick={authorizedDownload}
             href={score.base+'stems/track_'+String(i+1).padStart(3,'0')+'.mid'}>{i+1} · {name}</a>)}
@@ -234,7 +296,7 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
       </div>
     </header>}
     <CleanSheetView score={score} title={title} clock={clock} zoom={zoom}
-      report={setSheet} pageChange={setPages} seek={t=>engine.seek(t)}/>
+      report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>
     {roll && <PianoRollCanvas engine={engine} clock={clock}/>}
     {message && <Status text={message} loading={!error && message.startsWith('Đang')}/>}
     {engine.counting && <span className="status" ref={countdown}/>}
@@ -257,6 +319,7 @@ function Studio({score,select,openGp,openJob,loaded}:LibraryProps & {score:Score
         <meter ref={peak} min="0" max="1" title="Mức âm thanh"/>
         <label className="master" title="Master Volume"><Volume2/>
           <input type="range" aria-label="Master Volume" min={0} max={250} value={Math.round(mix.volume*100)}
+            style={{'--progress':mix.volume*40+'%'} as React.CSSProperties}
             onChange={e=>engine.configure({volume:+e.target.value/100})}/>
           <output>{Math.round(mix.volume*100)}%</output>
         </label>

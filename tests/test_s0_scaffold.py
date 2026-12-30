@@ -115,7 +115,7 @@ def test_schema():
     assert {e.value for e in ErrorCode} == {
         f"E{group}{i:02d}" for group, count in enumerate((6, 3, 3, 5, 3), 1)
         for i in range(1, count + 1)
-    }
+    } | {"E311", "E312"}
     segment = dict(musicxml_note_id="n1", mei_xml_id="m1", measure_seq_idx=0,
                    onset_fraction="1/7", duration_fraction="2/7")
     note = dict(**segment, mei_syl_id="s1", channel_abs=17, part_idx=0, staff_num=2,

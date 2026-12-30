@@ -1,18 +1,19 @@
 """Join independently indexed MusicXML and Verovio MEI notation, before repeats."""
+import re
 from collections import Counter, defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from fractions import Fraction as Q
 from importlib.resources import files
 from math import lcm
-import re
 from threading import local
 from typing import NamedTuple
 
 from lxml import etree
 
 from backend.core.security import safe_parse_xml
-from ._rhythm import _set_voice
+
+from ._rhythm import _set_voice, voice_of
 from .ingestion import parse_musicxml
 from .sanitizer import _SEMITONES, lyric_id
 from .unfolder import _read_part
@@ -49,6 +50,20 @@ class Bridge:
     mei_ids: dict[str, str]
     mei_syl_ids: dict[str, str]
     mei_id_to_page: dict[str, int]
+    warnings: tuple[str, ...] = ()
+
+
+class BridgeError(ValueError):
+    code = "E402"
+
+    def __init__(self, detail, *, key=None, subcode="E402_ID_LOOKUP", **context):
+        self.subcode = subcode
+        self.context = context
+        if key:
+            context.update(part=key.part_idx + 1, staff=key.staff_num,
+                           measure=key.measure_seq_idx + 1, onset_q=str(key.onset_fraction),
+                           pitch=key.pitch_or_unpitched_key)
+        super().__init__(f"E402: {detail}")
 
 
 def _toolkit():
@@ -63,6 +78,74 @@ def _toolkit():
 
 def _voice_order(name):
     return (int(name) if name.isdecimal() else 0, name)
+
+
+def _render_forward(item, div):
+    """Verovio decomposes a forward into binary spaces and rounds each PPQ.
+    An invisible rest retains its exact duration as a single MEI space.
+    """
+    length = Q(item.findtext("duration")) / div
+    following = item.getnext()
+    # Even a binary leading forward can disappear on the first voice of
+    # a multi-voice system. Keep it explicit when it belongs to that note.
+    if (following is None or following.tag != "note" or following.find("chord") is not None
+            or any(item.findtext(tag, following.findtext(tag, "1")) != following.findtext(tag, "1")
+                   for tag in ("staff", "voice"))):
+        return
+    voice = item.findtext("voice", following.findtext("voice", "1"))
+    staff = item.findtext("staff", following.findtext("staff", "1"))
+    duration = item.find("duration")
+    item.clear(keep_tail=True)
+    item.tag = "note"
+    item.set("print-object", "no")
+    etree.SubElement(item, "rest")
+    item.append(duration)
+    etree.SubElement(item, "voice").text = voice
+    etree.SubElement(item, "type").text = _VALUES[min(_VALUES, key=lambda q: abs(q - length))]
+    etree.SubElement(item, "staff").text = staff
+
+
+def _move_padding(bar):
+    """Verovio attaches trailing hidden rests to the last active layer.
+    Move audit padding back beside its voice on the rendering copy only.
+    Work in normalized integer divisions and preserve every subsequent onset.
+    """
+    if bar.find("note[@print-object='no']/rest") is None:
+        return False
+    cursor = 0
+    ends = {}
+    for item in list(bar):
+        length = int(item.findtext("duration", "0"))
+        if item.tag in ("backup", "forward"):
+            cursor += length if item.tag == "forward" else -length
+            continue
+        if item.tag != "note" or item.find("grace") is not None:
+            continue
+        key = voice_of(item)
+        last, end = ends.get(key, (None, None))
+        if (end == cursor and item.get("print-object") == "no" and item.find("rest") is not None
+                and last.getnext() is not None and last.getnext().tag == "backup"):
+            rewind = last.getnext().find("duration")
+            rewind.text = str(int(rewind.text) + length)
+            # Replace the old rest and its adjacent cursor movements by
+            # their net displacement. Never consume a voiced forward.
+            delta = length
+            for adjacent in (item.getprevious(), item.getnext()):
+                if adjacent is not None and adjacent.tag in {"backup", "forward"} and len(adjacent) == 1:
+                    delta += int(adjacent.findtext("duration")) * (1 if adjacent.tag == "forward" else -1)
+                    bar.remove(adjacent)
+            if delta and item.getnext() is not None and item.getnext().tag != "barline":
+                move = etree.Element("forward" if delta > 0 else "backup")
+                etree.SubElement(move, "duration").text = str(abs(delta))
+                item.addprevious(move)
+            last.addnext(item)
+            # Subsequent padding may belong to another voice. Its cursor
+            # depends on the newly combined moves, so read the bar afresh.
+            return True
+        if item.find("chord") is None:
+            cursor += length
+        ends[key] = item, cursor
+    return False
 
 
 def _prepare(root):
@@ -115,6 +198,11 @@ def _prepare(root):
             field.text = str(units)
         for field, length in values:
             field.text = str(int(length * units))
+        for bar in part.iterfind("measure"):
+            while _move_padding(bar):
+                pass
+            for item in bar.findall("forward"):
+                _render_forward(item, units)
     return etree.tostring(render, encoding="unicode")
 
 
@@ -134,7 +222,7 @@ def _index(rows):
         for rank, (pitch, rest, node) in enumerate(chord):
             key = StructuralKey(*loc, ranks[loc][voice], onset, grace, seq, rest, pitch, rank)
             if key in result:
-                raise ValueError(f"E402: non-unique key {key}")
+                raise BridgeError(f"non-unique key {key}", key=key)
             result[key] = node
     return result
 
@@ -226,6 +314,9 @@ def _target(root, staffs, source):
                     members = token.findall(_MEI + "note") if token.tag == _MEI + "chord" else [token]
                     for member in members:
                         actual = int(member.get("staff", token.get("staff", number)))
+                        if not 1 <= actual <= len(staffs):
+                            raise BridgeError("Unrecognized MEI staff", staff=actual,
+                                              measure=mi + 1, part=None)
                         pi, local_staff = staffs[actual-1]
                         loc = (pi, mi, local_staff)
                         if token.tag in (_MEI + "space", _MEI + "mSpace") and (
@@ -239,7 +330,21 @@ def _target(root, staffs, source):
                         elif token.get("dur", "").isdecimal():
                             dots = int(token.get("dots", 0))
                             cursor += Q(4, int(token.get("dur"))) * (2 - Q(1, 2**dots))
-    return _index(rows)
+    result = _index(rows)
+    # Multiple layers can have generated spaces at the very same onset
+    # as one audit rest. Reserve exact matches before dropping layout-only
+    # duplicates. A space is never a fallback for a sounding note.
+    needed = Counter((k[:3], k.onset_fraction) for k, n in source.items()
+                     if k.is_rest and n.get("print-object") == "no")
+    for key in sorted(result, key=lambda k: k not in source):
+        if result[key].tag not in {_MEI + "space", _MEI + "mSpace"}:
+            continue
+        slot = key[:3], key.onset_fraction
+        if not needed[slot]:
+            del result[key]
+        else:
+            needed[slot] -= 1
+    return result
 
 
 def _normalize_mei(raw):
@@ -255,7 +360,87 @@ def _normalize_mei(raw):
     return root
 
 
-def build_bridge(xml: bytes) -> Bridge:
+def _align_keys(source, target, *, omr, silent=frozenset()):
+    """Reserve exact 10-field matches. Never reuse a target or cross a bar."""
+    missing = [k for k in source if k not in target]
+    spare = {k: v for k, v in target.items() if k not in source}
+    warnings = []
+    if not missing and not spare:
+        return source, target, warnings
+    source = source.copy()
+    aligned = {k: target[k] for k in source if k in target}
+
+    def bucket(k):
+        return k[:3], k.is_rest, k.is_grace, k.pitch_or_unpitched_key
+
+    candidates = defaultdict(list)
+    for k in spare:
+        candidates[bucket(k)].append(k)
+
+    def optional(key):
+        return source[key].find("cue") is not None or source[key].get("id") in silent
+
+    # Repeated pitches may be close enough that the first note's nearest
+    # candidate is the only possible match for the next note. An ordered
+    # pairing minimizes total onset distance for equal-size groups.
+    ordered = {}
+    if omr:
+        required = defaultdict(list)
+        for k in missing:
+            if not optional(k):
+                required[bucket(k)].append(k)
+
+        def by_time(k):
+            return (k.onset_fraction, k.per_staff_layer_rank, k.grace_seq_idx, k.chord_pitch_rank)
+
+        for group, keys in required.items():
+            choices = candidates[group]
+            if len(keys) > 1 and len(keys) == len(choices):
+                ordered.update(zip(sorted(keys, key=by_time), sorted(choices, key=by_time), strict=True))
+
+    for key in sorted(missing, key=optional):
+        note = source[key]
+        # Cue notes, including grace cues, are excluded by the unfolder.
+        # Retain any that Verovio actually displayed.
+        choices = candidates[bucket(key)]
+        if optional(key) and (not choices or not omr):
+            del source[key]
+            continue
+        if not omr or not choices:
+            continue
+        best = ordered.get(key) or min(choices, key=lambda k: (abs(k.onset_fraction - key.onset_fraction),
+                   k.per_staff_layer_rank != key.per_staff_layer_rank,
+                   abs(k.grace_seq_idx - key.grace_seq_idx), k.chord_pitch_rank))
+        if abs(best.onset_fraction - key.onset_fraction) > Q(1, 4):
+            if optional(key):
+                del source[key]
+            continue
+        choices.remove(best)
+        aligned[key] = spare.pop(best)
+        warnings.append(f"omr_bridge_nearest: {note.get('id')} (ô {key.measure_seq_idx + 1}, "
+                        f"khuông {key.staff_num}, {key.onset_fraction} → {best.onset_fraction})")
+    # Verovio can keep a silent cue as a layout-only token.
+    spare = {k: n for k, n in spare.items() if n.get("cue") != "true"}
+    unmatched = [k for k in source if k not in aligned]
+    if unmatched or spare:
+        n, m = len(source), len(aligned) + len(spare)
+        # For ID errors locate the missing source note, not a stray MEI
+        # symbol on a lower-numbered staff.
+        relevant = unmatched
+        if n != m:
+            counts = Counter(k[:3] for k in unmatched)
+            counts.subtract(k[:3] for k in spare)
+            relevant = [k for k in (*unmatched, *spare) if counts[k[:3]]]
+        key = min(relevant, key=lambda k: (k.measure_seq_idx, k.part_idx, k.staff_num))
+        if n != m:
+            raise BridgeError(f"MusicXML {n}, MEI {m}, first mismatch at measure {key.measure_seq_idx+1}",
+                              key=key, subcode="E402_COUNT_MISMATCH", musicxml_count=n, mei_count=m,
+                              first_mismatched_measure=key.measure_seq_idx + 1)
+        raise BridgeError(f"No unambiguous match for {key}", key=key)
+    return source, aligned, warnings
+
+
+def build_bridge(xml: bytes, *, omr=False) -> Bridge:
     root = parse_musicxml(xml)
     source, staffs = _source(root)
     toolkit = _toolkit()
@@ -264,16 +449,24 @@ def build_bridge(xml: bytes) -> Bridge:
         raise ValueError("E402: Verovio rejected MusicXML")
     mei = _normalize_mei(toolkit.getMEI())
     target = _target(mei, staffs, source)
-    if source.keys() != target.keys():
-        missing = next((k for k in source if k not in target), None)
-        extra = next((k for k in target if k not in source), None)
-        raise ValueError(f"E402: structural mismatch, missing {missing}, unexpected {extra}")
+    silent = set()
+    if source.keys() != target.keys() and root.find(".//staff-type") is not None:
+        # Match the playback filter exactly for grace notes on ossia/cue
+        # staves. A normal grace note at beat zero is still audible.
+        sounding = {e.musicxml_note_id for part in root.iterfind("part") for bar in _read_part(part)
+                    for e in bar.events if e.node.tag == "note"}
+        silent = {n.get("id") for n in source.values()} - sounding
+    source, target, warnings = _align_keys(source, target, omr=omr, silent=silent)
     ids, keys, syllables = {}, {}, {}
+    locations = {}
     used_verses = set()
     for key, note in source.items():
         rendered = target[key]
         nid = note.get("id")
         ids[nid] = rendered.get(_ID)
+        if not nid or nid in keys or not ids[nid] or ids[nid] in locations:
+            raise BridgeError(f"Missing or duplicate MEI ID for {nid}", key=key)
+        locations[ids[nid]] = key
         keys[nid] = key
         verses = rendered.findall(_MEI + "verse")
         if rendered.getparent().tag == _MEI + "chord":
@@ -290,16 +483,14 @@ def build_bridge(xml: bytes) -> Bridge:
                          candidates[0] if candidates else None)
             syl = None if verse is None else verse.find(_MEI + "syl")
             if syl is None or not syl.get(_ID):
-                raise ValueError(f"E402: missing syllable for {nid} verse {number}")
+                raise BridgeError(f"missing syllable for {nid} verse {number}", key=key)
             verses.remove(verse)
             used_verses.add(verse)
             lid = lyric_id(nid, number)
-            if lid in syllables:
-                raise ValueError(f"E402: duplicate {lid}")
+            if lid in syllables or syl.get(_ID) in locations:
+                raise BridgeError(f"duplicate {lid}", key=key)
             syllables[lid] = syl.get(_ID)
-    if (len(ids) != len(source) or None in ids.values() or len(set(ids.values())) != len(source)
-            or len(set(syllables.values())) != len(syllables)):
-        raise ValueError("E402: IDs are not bijective")
+            locations[syl.get(_ID)] = key
     data = etree.tostring(mei, encoding="UTF-8", xml_declaration=True)
     if not toolkit.loadData(data.decode("utf-8")) or toolkit.getPageCount() < 1:
         raise ValueError("E402: unrenderable MEI")
@@ -311,6 +502,6 @@ def build_bridge(xml: bytes) -> Bridge:
     for name in (*ids.values(), *syllables.values()):
         page = toolkit.getPageWithElement(name)
         if not 1 <= page <= toolkit.getPageCount():
-            raise ValueError(f"E402: cannot locate {name} on a page")
+            raise BridgeError(f"cannot locate {name} on a page", key=locations[name], mei_xml_id=name)
         pages[name] = page
-    return Bridge(data, keys, ids, syllables, pages)
+    return Bridge(data, keys, ids, syllables, pages, tuple(warnings))
