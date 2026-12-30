@@ -46,6 +46,7 @@ export interface Progress {
   stage_estimates?:StageEstimate[]
 }
 export interface JobOptions {
+  directUpload?:boolean
   idempotencyKey?:string
   manual_corners?:unknown
   compiler_options?:Record<string,unknown>
@@ -83,7 +84,24 @@ export class Sheet2MidiClient {
 
   async submitJob(files:File|File[], options:JobOptions={}):Promise<Submission> {
     const body=new FormData()
-    if(Array.isArray(files)) files.forEach(file=>body.append('files[]',file))
+    if(options.directUpload) {
+      const list=Array.isArray(files)?files:[files]
+      for(const file of list) {
+        const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+        const sha256=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+        const ticket=await (await this.request('/api/v1/uploads/presign',{
+          method:'POST',headers:{'Content-Type':'application/json'},signal:options.signal,
+          body:JSON.stringify({content_length:file.size,sha256})
+        })).json()
+        // Fetch derives the signed Content-Length from the Blob. Never forward
+        // the application's X-API-Key or cookies to the storage provider.
+        const put=await fetch(ticket.url,{method:'PUT',body:file,headers:ticket.headers,
+          credentials:'omit',redirect:'error',signal:options.signal})
+        if(!put.ok) throw new Error('E106 · HTTP '+put.status)
+        body.append('upload_key',ticket.upload_key)
+      }
+      body.append('filename',list[0].name)
+    } else if(Array.isArray(files)) files.forEach(file=>body.append('files[]',file))
     else body.append('file',files)
     for(const key of ['manual_corners','compiler_options'] as const)
       if(options[key]!==undefined) body.append(key,JSON.stringify(options[key]))

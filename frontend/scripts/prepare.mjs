@@ -20,7 +20,12 @@ const files = ['study', 'long', ...Array.from({length: 10}, (_, i) => 'g' + Stri
 if (process.argv.includes('--force') || !existsSync(stamp) || statSync(source).mtimeMs > statSync(stamp).mtimeMs ||
     files.some(id => !existsSync('public/sandbox/' + id + '/timeline.json') ||
       (id.startsWith('g') && statSync('../tests/golden/' + id + '.musicxml').mtimeMs > statSync(stamp).mtimeMs))) {
-  const result = spawnSync(existsSync(python) ? python : 'python', [source], { stdio: 'inherit' })
+  const executable=existsSync(python) ? python : 'python'
+  if(process.env.CF_PAGES && !existsSync(python)) {
+    const setup=spawnSync(executable,['-m','pip','install','-r','requirements.txt'],{stdio:'inherit'})
+    if(setup.status!==0) throw setup.error ?? new Error('Sandbox dependencies unavailable')
+  }
+  const result = spawnSync(executable, [source], { stdio: 'inherit' })
   if (result.error) throw result.error
   process.exitCode = result.status ?? 1
 }

@@ -60,13 +60,17 @@ class LocalWorkerPool:
         async def dispatch():
             job = await asyncio.to_thread(self.jobs.get, jid)
             if job and job.status == Status.QUEUED:
+                target = (run_job, self.jobs)
+                if self.settings.app_mode == "cloud":
+                    from backend.adapters.cloud.runtime import run_cloud_job
+                    target = (run_cloud_job,)
                 await asyncio.get_running_loop().run_in_executor(
-                    self.executor, run_job, self.jobs, self.settings, jid, pages, kind, corners, options)
+                    self.executor, *target, self.settings, jid, pages, kind, corners, options)
 
         async def monitor():
             try:
                 # A single gate in the API event loop spans all spawn workers.
-                if kind in IMAGES or kind == "pdf":
+                if kind in IMAGES or kind in ("pdf", "direct"):
                     self.waiting.add(jid)
                     async with self.omr:
                         self.waiting.discard(jid)
@@ -75,8 +79,12 @@ class LocalWorkerPool:
                     await dispatch()
             except Exception as exc:
                 log.exception("Worker failed for %s", jid)
-                await asyncio.to_thread(fail_job, self.jobs, self.settings, jid,
-                                        problem("E303", stage="worker", detail=exc))
+                if self.settings.app_mode == "cloud":
+                    await asyncio.to_thread(terminal, self.jobs, jid, Status.FAILED,
+                                            problem("E303", stage="worker", detail=type(exc).__name__))
+                else:
+                    await asyncio.to_thread(fail_job, self.jobs, self.settings, jid,
+                                            problem("E303", stage="worker", detail=exc))
             finally:
                 self.waiting.discard(jid)
                 self.pending.pop(jid, None)
@@ -88,7 +96,7 @@ class LocalWorkerPool:
                 job = await asyncio.to_thread(self.jobs.get, jid)
                 if job.status not in (Status.QUEUED, Status.RUNNING):
                     break
-                await asyncio.sleep(.25)
+                await asyncio.sleep(1.5 if self.settings.app_mode == "cloud" else .25)
             await asyncio.to_thread(deliver, url, job, self.settings.webhook_secret.get_secret_value())
         task = asyncio.create_task(notify())
         self.callbacks.add(task)

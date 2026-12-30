@@ -1,3 +1,4 @@
+import { apiBase } from '../apiBase.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, FileUp, GripVertical, X } from 'lucide-react'
 import { JobRequestError, Sheet2MidiClient, type Progress, type JobDiagnostic,
@@ -133,7 +134,7 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
   async function start() {
     cleanup.current()
     setBusy(true);setError('');setDiagnostic(undefined);setLog([]);setCache(false);setJob('')
-    const client=new Sheet2MidiClient('',key)
+    const client=new Sheet2MidiClient(apiBase,key)
     const controller=new AbortController()
     let ctx:AudioContext|undefined
     let stop=()=>{}
@@ -156,7 +157,11 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
         ctx=new AudioContext({latencyHint:'interactive'})
         void ctx.resume().catch(()=>{})
       } catch { /* Conversion is available even without Web Audio. */ }
-      const info=await client.submitJob(files.length===1?files[0]:files,{signal:controller.signal})
+      const signal=controller.signal
+      const large=files.reduce((size,file)=>size+file.size,0)>=4*1024*1024
+      const directUpload=large && !!crypto.subtle &&
+        (await (await fetch(apiBase+'/api/health',{signal,cache:'no-store'})).json()).mode==='cloud'
+      const info=await client.submitJob(files.length===1?files[0]:files,{signal,directUpload})
       if(controller.signal.aborted) return
       // Multiple tabs can join a single queued or running job. Keep the
       // countdown visible until the shared result actually exists.
@@ -223,7 +228,7 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
     <div className="row">
       <input type="password" placeholder="Khóa API (nếu có)" aria-label="Khóa API"
         disabled={busy} value={key} onChange={e=>setKey(e.target.value)}/>
-      {busy?<button disabled={!job} onClick={()=>void new Sheet2MidiClient('',key).cancelJob(job)
+      {busy?<button disabled={!job} onClick={()=>void new Sheet2MidiClient(apiBase,key).cancelJob(job)
         .catch(e=>setError(e.message))}>Hủy</button>:
         <button className="convert" disabled={!files.length} onClick={start}>Chuyển đổi</button>}
     </div>

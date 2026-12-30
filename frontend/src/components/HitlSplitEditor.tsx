@@ -1,3 +1,4 @@
+import { apiBase } from '../apiBase.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
 import { JobRequestError, Sheet2MidiClient, type ScoreEdit } from '../sdk/sheet2midiClient'
@@ -134,7 +135,7 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
   async function save(changes:ScoreEdit[]) {
     setBusy(true)
     try {
-      const data=await new Sheet2MidiClient('',apiKey).patchScore(score.id,version,changes)
+      const data=await new Sheet2MidiClient(apiBase,apiKey).patchScore(score.id,version,changes)
       const next=prepareScore(score.id,score.base,data.sync,data.timeline,data.mei,
         Uint8Array.from(atob(data.midi),c=>c.charCodeAt(0)).buffer)
       const last=changes.at(-1)!

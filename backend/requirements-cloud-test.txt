@@ -1,0 +1,2 @@
+-r requirements-cloud.txt
+fakeredis[lua]>=2.31,<3

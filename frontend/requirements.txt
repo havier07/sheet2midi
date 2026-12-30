@@ -1,0 +1,4 @@
+# Static sandbox generation on a fresh Cloudflare Pages checkout.
+lxml
+pydantic-settings>=2
+verovio==6.5.0

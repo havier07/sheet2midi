@@ -1,3 +1,48 @@
+# Sheet2Midi · S5B ngày 30/12/2026
+
+**Đạt các gate kiểm thử cục bộ của S5B.** Giữ nguyên `.env` hiện có. Chưa triển khai dịch vụ công khai, chưa gọi GPU trả phí và chưa chạy container Linux.
+
+## Kiểm chứng
+
+| Lệnh hoặc phép thử | Kết quả |
+| --- | --- |
+| `.venv/Scripts/pytest.exe tests/test_s5b_cloud_adapters.py -q --tb=short` | 19/19 qua trong 5,04 giây. Kiểm tra chữ ký của cả bốn Protocol đồng bộ trong `backend/core/ports.py`, ký thật bằng botocore với khóa giả, kiểm tra kích thước và hash, Redis REST giả lập thực thi Lua, tranh chấp ngân sách, đổi tháng, ngắt GPU, hủy, chuyển CPU, ABC từ Legato, kết nối lại asyncpg và vòng đời local → cloud → local |
+| `.venv/Scripts/pytest.exe -q --tb=short` | 407/407 qua trong 119,50 giây, gồm 10 golden, 10 adversarial và Hypothesis |
+| `.venv/Scripts/pytest.exe -q tests/qa_benchmark.py --tb=short` | 14/14 qua trong 7,98 giây, dùng dữ liệu đối chiếu ngoại tuyến |
+| `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/s5b/g06` | 7 sự kiện, PPQN 960, sai lệch khứ hồi tối đa 0 ms |
+| `npm.cmd --prefix frontend run build` | TypeScript strict và Vite 6.4.6 qua, 2.280 module trong 14,81 giây ở bước Vite. `frontend/dist/` có 521 tệp, 12 mẫu, tệp lớn nhất 8.223.102 byte, không có SF2, .env hoặc source map |
+| Bản sao sạch, `npm ci` và `CF_PAGES=1 npm run build` với URL thử | Dựng lại sandbox trong môi trường Python chỉ có phụ thuộc của frontend. Vite 12,59 giây. Đã kiểm tra URL API trong JS, tên miền trong HTML và robots, kích thước và số tệp. Chạy trên Windows với Node 26 và Python 3.11, chưa chạy trên hạ tầng Pages |
+| `node --test tests/player.test.mjs tests/s3.sdk.mjs tests/s5b.sdk.mjs` trong frontend | 12/12 qua. SDK gửi đúng thứ tự trang, không chuyển khóa API sang S3. Có cảnh báo localStorage ngoài trình duyệt |
+| PostgreSQL 17.12 tạm trên loopback | 20 yêu cầu trùng chạy đồng thời chỉ tạo 1 job. Đã kiểm tra phục hồi job đang chạy. Hai lần chạy trọn luồng FastAPI với worker Windows spawn, Postgres thật và S3/Redis REST giả lập qua HTTPS đều qua PUT, 7 sự kiện SSE, cache, tải MIDI, PATCH lên bản 2 và 409 với bản cũ. Đã dừng PostgreSQL |
+| Docker Compose độc lập v5.8.1 | `config -q` qua với cả local và cloud. Máy không có Docker Engine hoặc WSL, chưa build/chạy image, chưa chứng thực ARM64 hay kiểm tra JVM bên trong container |
+| Kiểm tra khác | `pip check`, `scripts/check_env.py` ở local, Ruff trên `backend/adapters/cloud` và test S5B, `git diff --check` đều qua. Import được cả hai định nghĩa ứng dụng Modal |
+
+Bộ duyệt tự động đã chặn lệnh dọn đệ quy các môi trường thử. Khoảng 595 MiB còn trong `tmp_out/` (các thư mục `s5b-static`, `s5b-pages`, `s5b-pg`, `s5b-ssl`, tệp `s5b-compose.exe` và `check_s5b.py`). Git và bản build đều loại các tệp này. PostgreSQL tạm đã tắt.
+
+## Đổi chế độ
+
+- Local dùng lại SQLite WAL, đĩa và worker spawn. Để chạy cloud, cài thêm `.venv/Scripts/python.exe -m pip install -r backend/requirements-cloud.txt` sau core và OMR. Để chạy bộ test, dùng `backend/requirements-cloud-test.txt` thay cho gói cloud đơn lẻ. File này thêm fakeredis và Lua.
+- Điền nhóm S5B trong [.env.example](.env.example) vào `.env` riêng. Cần `API_KEY`, `NEON_DATABASE_URL` dạng PostgreSQL DSN có TLS, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `R2_ENDPOINT_URL`, `R2_REGION`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`. Với R2, dùng endpoint S3 của tài khoản và region `auto`. Với B2, dùng endpoint S3 và region của bucket. Dùng bucket riêng, cho phép đọc, ghi, liệt kê và xóa trong phạm vi ứng dụng.
+- Đặt `APP_MODE=cloud`, khởi động lại API và kiểm tra `GET /api/health`. Đổi lại `APP_MODE=local` và khởi động lại để dùng dữ liệu cũ. Hai chế độ có kho dữ liệu riêng. Mỗi cơ sở dữ liệu dùng **một tiến trình API điều phối**. Khi khởi động, bộ phục hồi đánh dấu job queued/running còn sót là failed. Neon dùng pool asyncpg và thử kết nối lại một lần trước COMMIT. Trạng thái và sự kiện cuối được ghi cùng giao dịch. Redis Streams giữ lịch sử, chu kỳ đọc SSE cloud tối thiểu 1,5 giây. Nếu Redis mất kết nối, SSE có thể thiếu bước trung gian nhưng vẫn lấy được trạng thái cuối từ Neon.
+- Dọn tệp quá TTL khi khởi động. Nên cấu hình vòng đời cho prefix `sheet2midi/` trên bucket nếu chạy liên tục, kể cả phiên bản cũ trên kho có versioning. Đặt `WEBHOOK_SECRET` khi bật callback.
+
+## Tải trực tiếp
+
+- Với HTTPS và Web Crypto, giao diện tự dùng đường trực tiếp ở cloud khi tổng dung lượng từ **4 MiB**. SDK ngoài dùng `submitJob(files, {directUpload:true})`. Giới hạn mặc định 25 MiB cho tổng đầu vào vẫn áp dụng. Bucket cần CORS cho origin giao diện, phương thức PUT và hai header `Content-Type`, `x-amz-meta-sha256`.
+- Gửi `POST /api/v1/uploads/presign` kèm khóa API và JSON gồm `content_length` theo byte cùng `sha256` dạng 64 ký tự hex thường. Dùng PUT với `url`, `headers` trả về và File gốc. Trình duyệt tự đặt Content-Length. URL hiệu lực 900 giây. Gửi multipart `POST /api/v1/jobs` chỉ chứa `upload_key` lặp theo thứ tự trang, `filename` và các tùy chọn cần thiết.
+- SigV4 ký độ dài và metadata SHA-256. [R2 có giới hạn với SHA-256 toàn đối tượng](https://developers.cloudflare.com/r2/api/s3/api/). Kho có thể chấp nhận dữ liệu sai hash. API kiểm tra HEAD, worker tải dữ liệu từ kho và so lại số byte cùng SHA-256 trước khi nhận dạng hoặc biên dịch job mới. Sai khớp trả E106. Không truyền nội dung tệp qua FastAPI trong bước tải trực tiếp. Worker vẫn dùng RAM để xử lý. Cache trực tiếp dựa trên digest đã khai báo và tùy chọn, tách riêng với cache multipart.
+
+## GPU và chi phí
+
+- HOMR T4 dùng `modal deploy backend/adapters/cloud/modal_worker.py`. Đặt `MODAL_TOKEN_ID`, `MODAL_TOKEN_SECRET` cho backend. Giữ `MODAL_APP=sheet2midi`, `MODAL_FUNCTION=homr_t4`, `MODAL_GPU=T4`. Nếu thiếu thông tin Modal, cloud dùng Audiveris CPU.
+- Tùy chọn [Legato 2](https://huggingface.co/guang-yang/legato-2) dùng `modal deploy backend/adapters/cloud/legato_worker.py`, `MODAL_APP=sheet2midi-legato`, `MODAL_FUNCTION=legato_l4`, `MODAL_GPU=L4`. Ảnh Docker cho hàm Modal tách riêng. Worker chuyển ABC qua converter21 và kiểm tra MusicXML. Các trang phức tạp hoặc có khuông một dòng vẫn đi qua Audiveris.
+- Trước `Function.spawn()`, Lua kiểm tra và đặt trước tối đa 30 giây bằng `INCRBY` trên hai bộ đếm theo tháng UTC. Nếu lượt mới chạm 90% của 120.000 giây hoặc 30 USD (27 USD), hoặc Redis lỗi, báo E501 và chuyển CPU. Thành công hoàn lại phần chưa dùng theo thời gian chờ thực đo làm tròn lên giây. Khi timeout hoặc không rõ kết quả, giữ nguyên phần đặt trước. Đơn giá dự phòng 250 và 350 micro-USD/giây có thể chỉnh theo [bảng giá Modal](https://modal.com/pricing). Đây là ước tính của ứng dụng, không đảm bảo hóa đơn bằng 0. Chưa đo thời gian T4/L4 thực hoặc xác nhận mốc 5 giây/trang.
+
+## Docker và Cloudflare Pages
+
+- Tại gốc repo chạy `docker compose up --build -d` với Docker Compose hỗ trợ `env_file.required`. Mở `http://127.0.0.1:8080`. Nginx proxy API và SSE, API không công bố cổng riêng, có healthcheck và volume `sheet-data`. Image dùng Java 25, dựng Audiveris 5.11.0 từ mã nguồn, cô lập HOMR CPU và tải trọng số khi build. Thư mục `models/` được gắn chỉ đọc. Trên VPS đặt TLS reverse proxy trước cổng 8080. Không đưa khóa vào lệnh build frontend.
+- Pages dùng root `frontend`, lệnh `npm run build`, đầu ra `dist`. Đặt `VITE_SITE_URL` và `VITE_API_URL` là hai origin HTTPS, thêm origin Pages vào `CORS_ORIGINS` của API. Nếu cùng origin, bỏ trống URL API. Vite dọn dist trước khi ghi và dùng SF3 của alphaTab kèm giấy phép để đáp ứng [giới hạn 25 MiB mỗi tệp](https://developers.cloudflare.com/pages/platform/limits/). Cần giữ thư mục backend và tests/golden trong checkout để dựng mẫu từ đầu. Chưa kiểm tra tài khoản R2/B2, Neon, Upstash hoặc Modal thật.
+
 # Sheet2Midi · S5A ngày 30/12/2026
 
 ## Sửa nhanh trên web

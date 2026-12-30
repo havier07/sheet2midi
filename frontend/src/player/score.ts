@@ -1,3 +1,4 @@
+import { apiBase } from '../apiBase.ts'
 export interface Interval { start_ms: number; end_ms: number }
 export interface Segment extends Interval { musicxml_note_id?: string; mei_xml_id: string; start_tick?: number; measure_seq_idx?: number }
 export interface Note extends Interval {
@@ -163,7 +164,7 @@ export const validJob = (id:unknown):id is string=>typeof id==='string' && /^[a-
 export async function loadScore(id: string, signal: AbortSignal, apiKey='') {
   if (!validJob(id)) throw new Error('Mã bản nhạc không hợp lệ')
   const local = /^(study|long|g0[1-9]|g10)$/.test(id)
-  const base = local ? '/sandbox/'+id+'/' : '/api/v1/jobs/'+id+'/artifacts/'
+  const base = local ? '/sandbox/'+id+'/' : apiBase+'/api/v1/jobs/'+id+'/artifacts/'
   const versions=new Set<string>()
   async function get(name: string) {
     const r = await fetch(base + name, {signal,headers:apiKey&&!local?{'X-API-Key':apiKey}:undefined})

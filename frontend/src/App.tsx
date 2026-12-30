@@ -1,3 +1,4 @@
+import { apiBase } from './apiBase.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import HitlSplitEditor from './components/HitlSplitEditor'
 import JobProgressPanel from "./components/JobProgressPanel"
@@ -216,7 +217,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
     if(!loaded) return
     setExporting(true);setError('')
     try {
-      const {blob}=await new Sheet2MidiClient('',loaded.key).exportScore(score.id,format)
+      const {blob}=await new Sheet2MidiClient(apiBase,loaded.key).exportScore(score.id,format)
       // A cached job may have been submitted under a different filename.
       const suffix=format==='midi'?'.mid':format==='expressive-midi'?'_expressive.mid':'.'+format
       saveBlob(blob,baseName+suffix)

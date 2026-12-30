@@ -53,7 +53,7 @@ def _page_count(kind, pages, limit):
         return max(1, min(len(document), limit))
 
 
-def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=None, regions=None):
+def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=None, regions=None, gpu=None):
     """Consume one decoded page at a time, including spread splits."""
     try:
         from PIL import UnidentifiedImageError
@@ -77,7 +77,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
             for image in pages:
                 yield from preprocess_image(image, manual_corners=manual_corners)
 
-    router = OMRRouter(settings)
+    router = OMRRouter(settings, homr=gpu) if gpu else OMRRouter(settings)
     count = len(eta.pages) if eta else _page_count(kind, pages, settings.max_pages_per_job)
     scores = []
     boxes = []
@@ -136,18 +136,20 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
         return problem(code, stage="preprocess_cv", detail=exc, context={"page": len(scores)+1})
 
 
-def watch_cli(jobs, jid, done, heartbeat):
+def watch_cli(jobs, jid, done, heartbeat, gpu=None, interval=.2):
     # proc_guard owns process handles in this child, not in the ASGI process.
     next_update = monotonic() + 5
-    while not done.wait(.2):
+    while not done.wait(interval):
         if jobs.get(jid).status == Status.CANCELLED:
             proc_guard.cancel_job(jid)
+            if gpu:
+                gpu.cancel(jid)
         elif monotonic() >= next_update:
             heartbeat()
             next_update = monotonic() + 5
 
 
-def run_job(jobs, settings, jid, pages, kind, corners, options):
+def run_job(jobs, settings, jid, pages, kind, corners, options, *, gpu=None, storage=None):
     out = settings.storage_root / "artifacts" / jid
     done = Event()
     watcher = None
@@ -195,12 +197,13 @@ def run_job(jobs, settings, jid, pages, kind, corners, options):
                            cpu_timeout=settings.omr_timeout_cpu_sec)
         report("INGESTION", 0, "Đọc tệp đầu vào")
         if omr or kind in ("mscz", "mscx"):
-            watcher = Thread(target=watch_cli, args=(jobs, jid, done, publish), daemon=True)
+            watcher = Thread(target=watch_cli, args=(jobs, jid, done, publish, gpu,
+                                                     1.5 if storage else .2), daemon=True)
             watcher.start()
         regions = {}
         if omr:
             raw = recognize_pages(pages, corners, report, settings=settings, jid=jid, kind=kind,
-                                  eta=eta, regions=regions)
+                                  eta=eta, regions=regions, gpu=gpu)
         else:
             raw = ingest(pages[0], settings=settings, job_id=jid)
             if not isinstance(raw, StructuredError):
@@ -217,6 +220,13 @@ def run_job(jobs, settings, jid, pages, kind, corners, options):
         clean = sanitizer.sanitize(raw)
         report("COMPILATION", 85, "Biên dịch MIDI, MEI và bản đồ đồng bộ")
         result = compile_editor(clean, out, sanitizer, options=options, omr=omr, regions=regions)
+        if storage:
+            try:
+                storage.publish(jid, out)
+            except Exception as exc:
+                published = fail(problem("E303", stage="storage", detail=type(exc).__name__,
+                                         message="Không thể lưu kết quả lên kho đám mây."))
+                return
         warnings = sanitizer.rhythm_warning or result.sync_map.warnings
         status = Status.COMPLETED_WITH_WARNINGS if warnings else Status.COMPLETED
         with lock:

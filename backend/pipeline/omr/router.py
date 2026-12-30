@@ -75,6 +75,8 @@ class OMRRouter:
         # Enabling one-line percussion also enables Audiveris' drum head
         # templates. Avoid that extra search for all-pitched systems.
         self.pitched = audiveris or AudiverisEngine(self.settings, one_line_staves=False)
+        self.cloud = self.settings.app_mode == 'cloud'
+        self.remote = homr if self.cloud else None
         self.engines = {
             "audiveris": audiveris or AudiverisEngine(self.settings),
             "homr": homr or HomrEngine(self.settings),
@@ -102,6 +104,17 @@ class OMRRouter:
             return image.getvalue()
 
     def _recognize(self, job_id, page, name, timeout, notify):
+        if name == "homr" and self.cloud:
+            if self.remote:
+                try:
+                    return self.remote.recognize(job_id, self._png(page, name),
+                                                 timeout_sec=self.settings.omr_timeout_gpu_sec)
+                except OMRError as exc:
+                    if notify:
+                        notify(f"{exc.code} · Chuyển sang Audiveris CPU")
+            elif notify:
+                notify("Chạy Audiveris CPU")
+            name = "audiveris"
         if name == "homr":
             return self.engines[name].recognize(job_id, self._png(page, name), timeout_sec=timeout)
         engine = self.pitched if all(s.lines == 5 for s in page.staves) else self.engines[name]
@@ -120,6 +133,9 @@ class OMRRouter:
                 failures.append(dict(exc.context, attempt=attempt, code=exc.code))
             finally:
                 image = None
+        if self.cloud:
+            last = failures[-1].copy()
+            raise OMRError(last.pop("code"), "Audiveris failed twice", **last)
         if notify:
             notify("Chuyển sang HOMR dự phòng")
         try:

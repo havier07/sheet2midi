@@ -38,9 +38,11 @@ export class LocalSoundFontProvider implements SoundFontProvider {
   private async fetchBank() {
     const stored = await cache().catch(() => undefined)
     if (valid(stored)) return stored
-    for (const extension of ['sf3', 'sf2']) {
+    const banks=import.meta.env.PROD ? ['/alphatab/default.sf3'] :
+      ['/soundfonts/default.sf3','/soundfonts/default.sf2','/alphatab/default.sf3']
+    for (const url of banks) {
       try {
-        const res = await fetch('/soundfonts/default.' + extension)
+        const res = await fetch(url)
         if (!res.ok || res.headers.get('Content-Type')?.includes('text/html')) continue
         const bank = await res.arrayBuffer()
         if (!valid(bank)) continue

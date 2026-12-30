@@ -1,0 +1,38 @@
+services:
+  api:
+    build:
+      context: .
+      target: api
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_MODE: ${APP_MODE:-local}
+      DATA_DIR: /data
+      HOMR_PYTHON_PATH: /opt/.venv-homr/bin/python
+      AUDIVERIS_CLI_PATH: /opt/audiveris/bin/Audiveris
+      TESSERACT_CLI_PATH: /usr/bin/tesseract
+      MUSESCORE_CLI_PATH: ""
+    volumes:
+      - sheet-data:/data
+      - ./models:/app/models:ro
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 210s
+    mem_limit: 6g
+    security_opt:
+      - no-new-privileges:true
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL:-}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  sheet-data:

@@ -1,13 +1,23 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { createReadStream, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, createReadStream, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 let origin = ''
 
 export default defineConfig({
+  build: { emptyOutDir:true, copyPublicDir:false },
   plugins: [react(), {
+    name:'static-pages',
+    writeBundle(options) {
+      if(!options.dir) return
+      // Keep private local SoundFonts out of the deployable site. The alphaTab
+      // distribution already includes the SF3 and its redistribution notices.
+      cpSync('public',options.dir,{recursive:true,
+        filter:path=>resolve(path)!==resolve('public/soundfonts')})
+    },
+  }, {
     name: 'site-metadata',
     configResolved(config) {
       const value = loadEnv(config.mode, config.envDir).VITE_SITE_URL

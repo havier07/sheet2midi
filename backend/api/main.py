@@ -3,7 +3,7 @@ import hmac
 import multiprocessing
 import secrets
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -19,39 +19,44 @@ from backend.core.rate_limit import TokenBucket
 from backend.pipeline._mei_bridge import _toolkit
 from backend.pipeline.sanitizer import get_musicxml40_schema
 
-from .routes_jobs import router
+from .routes_jobs import router, uploads
 
 settings = Settings()
 
 
 @asynccontextmanager
 async def local_lifespan(app, config):
-    if config.app_mode != "local":
-        raise RuntimeError("Cloud adapters are scheduled for S5B")
+    async with AsyncExitStack() as stack:
+        await start_services(app, config, stack)
+        yield
+
+
+async def start_services(app, config, stack):
     get_musicxml40_schema()
     state = app.state
     state.config = config
     state.musescore = asyncio.Semaphore(1)
     state.secret = secrets.token_bytes(32)
     state.limit = TokenBucket(config.rate_limit_burst, config.rate_limit_per_minute)
-    root = config.storage_root
-    state.storage = LocalDiskStorage(root / "artifacts", config.artifact_ttl_hours)
-    state.jobs = SQLiteJobStore(root / "jobs.db")
-    state.events = SQLiteEventBus(root / "jobs.db")
-    state.jobs.recover_stale_jobs(state.storage)
-    state.storage.cleanup_expired()
-    state.jobs.invalidate_missing(state.storage.root)
+    if config.app_mode == "cloud":
+        from backend.adapters.cloud.runtime import services
+        state.jobs, state.events, state.storage = await asyncio.to_thread(
+            stack.enter_context, services(config))
+    else:
+        root = config.storage_root
+        state.storage = LocalDiskStorage(root / "artifacts", config.artifact_ttl_hours)
+        state.jobs = SQLiteJobStore(root / "jobs.db")
+        state.events = SQLiteEventBus(root / "jobs.db")
+        state.jobs.recover_stale_jobs(state.storage)
+        state.storage.cleanup_expired()
+        state.jobs.invalidate_missing(state.storage.root)
     executor = ProcessPoolExecutor(max_workers=config.max_concurrent_omr_jobs,
                                    mp_context=multiprocessing.get_context("spawn"))
     state.pool = LocalWorkerPool(executor, state.jobs, config)
     # Warm the same thread-local Verovio instance used by score patches.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="score-editor") as editor:
-        state.editor = editor
-        try:
-            await asyncio.get_running_loop().run_in_executor(editor, _toolkit)
-            yield
-        finally:
-            await state.pool.close()
+    state.editor = stack.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="score-editor"))
+    stack.push_async_callback(state.pool.close)
+    await asyncio.get_running_loop().run_in_executor(state.editor, _toolkit)
 
 
 def lifespan(app):
@@ -60,6 +65,7 @@ def lifespan(app):
 
 app = FastAPI(title="Sheet2Midi", lifespan=lifespan)
 app.include_router(router)
+app.include_router(uploads)
 
 
 def request_error(status, message, headers=None):
@@ -104,7 +110,7 @@ async def protect(request: Request, call_next):
 app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
                    allow_methods=["GET", "POST", "DELETE", "PATCH"],
                    allow_headers=["X-API-Key", "If-Match", "If-None-Match", "Idempotency-Key",
-                                  "Last-Event-ID", "Content-Type"], expose_headers=["ETag", "Content-Disposition"])
+                                  "Last-Event-ID", "Content-Type"], expose_headers=["ETag", "Content-Disposition", "X-Score-Version"])
 
 
 @app.get("/api/health")

@@ -14,12 +14,13 @@ from zipfile import BadZipFile
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from lxml import etree
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from backend.adapters.local.worker_tasks import IMAGES
 from backend.core.errors import problem
-from backend.core.schemas import JobStatus
+from backend.core.schemas import JobStatus, Sha256
 from backend.core.security import (
     SecurityError,
     detect_format,
@@ -39,6 +40,7 @@ from .exports import (
     unpack_score,
 )
 
+uploads = APIRouter(prefix="/api/v1/uploads")
 router = APIRouter(prefix="/api/v1/jobs")
 ACTIVE = {JobStatus.QUEUED, JobStatus.RUNNING}
 SUCCESS = {JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_WARNINGS}
@@ -48,10 +50,26 @@ def reject(code="E106", status=400):
     raise HTTPException(status, detail=problem(code).model_dump())
 
 
-def prepare(pages, multi, corners, options, webhook):
+class PresignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content_length: int = Field(gt=0, strict=True)
+    sha256: Sha256
+
+
+@uploads.post("/presign")
+def presign(request: Request, data: PresignRequest):
+    state = request.app.state
+    if state.config.app_mode != "cloud":
+        reject(status=404)
+    if data.content_length > state.config.max_upload_mb * 1024**2:
+        reject("E102", 413)
+    return state.storage.presign(data.content_length, data.sha256)
+
+
+def prepare(pages, multi, corners, options, webhook, direct=False):
     try:
-        kinds = [detect_format(data) for data in pages]
-        if multi and not set(kinds) <= IMAGES:
+        kinds = ["direct"] if direct else [detect_format(data) for data in pages]
+        if multi and not direct and not set(kinds) <= IMAGES:
             reject("E201")
         if webhook:
             validate_webhook_url_ssrf(webhook)
@@ -68,9 +86,15 @@ def prepare(pages, multi, corners, options, webhook):
     digest = hashlib.sha256(metadata)
     # All editable jobs need original compiler options and audit repairs.
     digest.update(b"s5a-editor-v1\0")
-    for data in pages:
-        digest.update(len(data).to_bytes(8, "big"))
-        digest.update(data)
+    if direct:
+        digest.update(b"direct-v1")
+        for item in pages:
+            digest.update(item.size.to_bytes(8, "big"))
+            digest.update(bytes.fromhex(item.sha256))
+    else:
+        for data in pages:
+            digest.update(len(data).to_bytes(8, "big"))
+            digest.update(data)
     return kinds[0], digest.hexdigest()
 
 
@@ -87,7 +111,7 @@ async def upload_form(request, max_pages, limit):
 
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
         reject()
-    parser = MultiPartParser(request.headers, bounded(), max_files=max_pages, max_fields=8)
+    parser = MultiPartParser(request.headers, bounded(), max_files=max_pages, max_fields=max_pages + 8)
     try:
         form = await parser.parse()
     except MultiPartException as exc:
@@ -112,16 +136,32 @@ async def submit(request: Request):
     if key and len(key) > 256:
         reject()
     async with upload_form(request, config.max_pages_per_job, limit) as form:
-        if set(form) - {"file", "files[]", "manual_corners", "compiler_options", "webhook_url"}:
+        if set(form) - {"file", "files[]", "upload_key", "filename", "manual_corners",
+                        "compiler_options", "webhook_url"}:
             reject()
         single, multi = form.getlist("file"), form.getlist("files[]")
         files = single or multi
-        if (bool(single) == bool(multi) or len(single) > 1
-                or any(not isinstance(f, UploadFile) for f in files)):
-            reject()
-        if sum(f.size or 0 for f in files) > limit:
-            reject("E102", 413)
-        pages = [await f.read() for f in files]
+        direct = form.getlist("upload_key")
+        if direct:
+            filename = form.get("filename", "")
+            if (files or config.app_mode != "cloud" or len(direct) > config.max_pages_per_job
+                    or not isinstance(filename, str) or len(filename) > 512
+                    or not all(isinstance(item, str) for item in direct)):
+                reject()
+            try:
+                pages = [await asyncio.to_thread(state.storage.inspect, item) for item in direct]
+            except ValueError:
+                reject()
+            if sum(item.size for item in pages) > limit:
+                reject("E102", 413)
+        else:
+            if (bool(single) == bool(multi) or len(single) > 1 or "filename" in form
+                    or any(not isinstance(f, UploadFile) for f in files)):
+                reject()
+            if sum(f.size or 0 for f in files) > limit:
+                reject("E102", 413)
+            pages = [await f.read() for f in files]
+            filename = files[0].filename or ""
         try:
             corners = json.loads(form.get("manual_corners", "null"))
             options = json.loads(form.get("compiler_options", "{}"))
@@ -130,11 +170,11 @@ async def submit(request: Request):
         webhook = form.get("webhook_url")
         if webhook and not isinstance(webhook, str):
             reject()
-    kind, digest = await asyncio.to_thread(prepare, pages, bool(multi), corners, options, webhook)
+    kind, digest = await asyncio.to_thread(prepare, pages, bool(multi), corners, options, webhook, bool(direct))
     if webhook and not config.webhook_secret.get_secret_value():
         reject()
     try:
-        filename = (files[0].filename or "").replace("\\", "/").split("/")[-1]
+        filename = filename.replace("\\", "/").split("/")[-1]
         job, created = await asyncio.to_thread(state.jobs.create_or_get, digest, key,
                                                original_filename=filename)
     except ValueError:
@@ -161,7 +201,8 @@ async def lookup(state, jid):
 async def status(request: Request, job_id: str):
     state = request.app.state
     job = await lookup(state, job_id)
-    event = await asyncio.to_thread(state.events.latest, job_id)
+    latest = state.jobs.latest if state.config.app_mode == "cloud" else state.events.latest
+    event = await asyncio.to_thread(latest, job_id)
     data = job.model_dump(mode="json")
     if event:
         data.update(event.model_dump(mode="json"))
@@ -202,11 +243,16 @@ def _edit_score(state, job_id, changes, match):
     version = job.score_version
     if job.status not in SUCCESS or match not in (str(version), f'"{version}"'):
         reject("E404", 409)
-    source = state.storage._path(revision_folder(job))
+    if state.config.app_mode == "cloud":
+        folder = revision_folder(job)
+        source = state.storage._path(f"{folder}/edit.json").parent
+        state.storage._path(f"{folder}/clean.mxl")
+    else:
+        source = state.storage._path(revision_folder(job))
     if not (source / "edit.json").is_file():
         raise HTTPException(410, "Nhập lại bản nhạc để mở trình sửa.")
     try:
-        with TemporaryDirectory(dir=state.storage._path(job_id)) as folder:
+        with TemporaryDirectory(dir=source if state.config.app_mode == 'cloud' else state.storage._path(job_id)) as folder:
             staged = Path(folder)
             result = recompile(unpack_score(source / "clean.mxl"), source, staged,
                                version + 1, changes)
@@ -228,6 +274,9 @@ async def artifact(request: Request, job_id: str, filename: str):
     state = request.app.state
     job = await lookup(state, job_id)
     if filename == "diagnostic.json" and job.status == JobStatus.FAILED:
+        if state.config.app_mode == "cloud" and job.error:
+            return Response(job.error.model_dump_json(), media_type="application/json",
+                            headers={"Cache-Control": "no-store"})
         diagnostic = state.storage._path(f"{job_id}/diagnostic.json")
         if diagnostic.is_file():
             return FileResponse(diagnostic, filename=filename, headers={"Cache-Control": "no-store"})
@@ -236,7 +285,7 @@ async def artifact(request: Request, job_id: str, filename: str):
         raise HTTPException(404)
     try:
         folder = job_id if filename.startswith("preview") else revision_folder(job)
-        path = state.storage._path(f"{folder}/{filename}")
+        path = await asyncio.to_thread(state.storage._path, f"{folder}/{filename}")
     except ValueError:
         raise HTTPException(404)
     if not path.is_file():
@@ -253,7 +302,7 @@ async def export_score(request: Request, job_id: str, format: str):
         raise HTTPException(404, detail=problem("E303", stage="export").model_dump())
     artifact_name, suffix, mime = FORMATS[format]
     try:
-        path = state.storage._path(f"{revision_folder(job)}/{artifact_name}")
+        path = await asyncio.to_thread(state.storage._path, f"{revision_folder(job)}/{artifact_name}")
         if not path.is_file():
             raise HTTPException(404)
         headers = download_headers(job.original_filename, suffix)
@@ -289,13 +338,25 @@ async def events(request: Request, job_id: str, token: str = "", after_id: int =
         while True:
             # Read state first so a concurrent commit cannot hide the last event.
             job = await lookup(state, job_id)
-            batch = await asyncio.to_thread(state.events.read, job_id, cursor)
+            cloud = state.config.app_mode == "cloud"
+            try:
+                batch = await asyncio.to_thread(state.events.read, job_id, cursor)
+            except Exception:
+                if not cloud:
+                    raise
+                batch = []
+            if cloud and len(batch) < 100 and (not batch or job.status not in ACTIVE):
+                latest = await asyncio.to_thread(state.jobs.latest, job_id)
+                if latest and latest.seq_id > (batch[-1].seq_id if batch else cursor):
+                    batch.append(latest)
             for item in batch:
                 cursor = item.seq_id
                 yield f"id: {cursor}\ndata: {item.model_dump_json()}\n\n"
                 if item.status not in ACTIVE:
                     return
             if len(batch) == 100:
+                if cloud:
+                    await asyncio.sleep(state.events.poll_interval)
                 # A completed multipage job may have several replay batches
                 # of ETA ticks before its terminal event.
                 continue
@@ -304,7 +365,7 @@ async def events(request: Request, job_id: str, token: str = "", after_id: int =
             if monotonic() >= ping:
                 yield ": ping\n\n"
                 ping = monotonic() + 20
-            await asyncio.sleep(.12)
+            await asyncio.sleep(state.events.poll_interval if cloud else .12)
 
     return StreamingResponse(stream(cursor), media_type="text/event-stream",
         headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache, no-transform"})
