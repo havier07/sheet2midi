@@ -1,9 +1,9 @@
 """Keep hit-test regions in the upright preview's coordinate system."""
-import re
 from itertools import pairwise
 
 from PIL import Image
 
+from ..cv_verifier import image_position
 from ..ingestion import parse_musicxml
 from ..text_ocr import ScriptAwareOCR
 
@@ -39,9 +39,8 @@ def preview_regions(page, raw, out, number, job_id=None):
             next_x = min(right, x + (right-left) * weight/total)
             box = (x, max(0, rows[0].source_bbox[1]-pad/h),
                    next_x, min(1, rows[-1].source_bbox[3]+pad/h))
-            points = [(int(m[1]), int(m[2])) for comment in bar.xpath(".//comment()")
-                      if (m := re.search(r"imgpos: *(\d+), *(\d+)", comment.text or ""))
-                      and int(m[1]) < w and int(m[2]) < h]
+            points = [p for note in bar.iterfind("note")
+                      if (p := image_position(note)) and p[0] < w and p[1] < h]
             if points:
                 xs, ys = zip(*points)
                 box = (max(0, (min(xs)-pad)/w), max(0, (min(ys)-pad)/h),

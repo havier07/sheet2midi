@@ -78,6 +78,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
                 yield from preprocess_image(image, manual_corners=manual_corners)
 
     router = OMRRouter(settings, homr=gpu) if gpu else OMRRouter(settings)
+    slash_votes = []
     count = len(eta.pages) if eta else _page_count(kind, pages, settings.max_pages_per_job)
     scores = []
     boxes = []
@@ -110,7 +111,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
 
             try:
                 scores.append(router.recognize_page(jid, page, page_count=count,
-                                                     notify=recovery,
+                                                     notify=recovery, slash_votes=slash_votes,
                                                      before_fusion=fusion if eta else None))
                 if regions is not None:
                     out = settings.storage_root / "artifacts" / jid
@@ -128,7 +129,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
             raise OMRError("E301", "No pages to recognize")
         report("TEXT_AND_MERGE", 65 if eta else 55, "Ghép các bè và ô nhịp liên trang")
         return stitch_pages(scores, page_regions=boxes if regions is not None else None,
-                            score_regions=regions)
+                            score_regions=regions, slash_votes=slash_votes)
     except PreprocessError as exc:
         if isinstance(exc.__cause__, UnidentifiedImageError):
             return problem("E303", stage="preprocess_cv", detail=exc)

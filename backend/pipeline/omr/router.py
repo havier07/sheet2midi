@@ -9,6 +9,7 @@ from PIL import Image
 
 from backend.core.config import Settings, omr_deadline
 from backend.core.ports import OMREnginePort
+from backend.pipeline.cv_verifier import rebase_strip
 from backend.pipeline.preprocess import RestoredPage
 
 from . import OMRError
@@ -148,7 +149,7 @@ class OMRRouter:
             raise OMRError(context.pop("code"), f"Audiveris failed twice, HOMR: {exc}", **context) from exc
 
     def recognize_page(self, job_id: str, page: RestoredPage, *, page_count=1,
-                       before_fusion=None, notify=None) -> bytes:
+                       before_fusion=None, notify=None, slash_votes=None) -> bytes:
         timeout = omr_deadline(page_count, self.settings.omr_timeout_cpu_sec)
         name = select_engine(page)
         raw = self._recognize(job_id, page, name, timeout, notify)
@@ -163,17 +164,18 @@ class OMRRouter:
                     strip = replace(page, gray_clean=page.gray_clean[top:bottom],
                                     binary_wolf=page.binary_wolf[top:bottom],
                                     staves=page.staves[2*i:2*i+2])
-                    yield self._recognize(job_id, strip, name, timeout, notify)
+                    yield rebase_strip(self._recognize(job_id, strip, name, timeout, notify), top)
 
             raw = stitch_pages(strips(), systems=True)
             if count_systems(raw) < len(cuts)-1:
                 raise OMRError("E301", "Incomplete grand staff coverage")
         if before_fusion:
             before_fusion()
-        return apply_page_context(raw, page, job_id)
+        return apply_page_context(raw, page, job_id, slash_votes)
 
     def recognize_pages(self, job_id: str, pages: Iterable[RestoredPage]) -> bytes:
         count = len(pages) if isinstance(pages, Sized) else 1
+        slash_votes = []
 
         def scores():
             index = 0
@@ -181,10 +183,11 @@ class OMRRouter:
                 index += 1
                 if index > self.settings.max_pages_per_job:
                     raise OMRError("E105", "Too many restored pages")
-                yield self.recognize_page(job_id, page, page_count=max(count, index))
+                yield self.recognize_page(job_id, page, page_count=max(count, index),
+                                          slash_votes=slash_votes)
                 del page
 
-        return stitch_pages(scores())
+        return stitch_pages(scores(), slash_votes=slash_votes)
 
     def cancel(self, job_id: str) -> bool:
         return any(engine.cancel(job_id) for engine in self.engines.values())

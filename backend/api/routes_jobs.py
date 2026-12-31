@@ -87,7 +87,7 @@ def prepare(pages, multi, corners, options, webhook, direct=False):
     # All editable jobs need original compiler options and audit repairs.
     digest.update(b"s5a-editor-v1\0")
     if direct or kinds[0] == "pdf" or kinds[0] in IMAGES:
-        digest.update(b"opt1-omr-v1\0")
+        digest.update(b"opt2-omr-v1\0")
     if direct:
         digest.update(b"direct-v1")
         for item in pages:

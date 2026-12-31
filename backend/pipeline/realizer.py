@@ -335,16 +335,22 @@ def _graces(attacks, caesuras):
                     clusters.append([a])
             if clusters:
                 span = min((n.end - q for n in main), default=Q(1))
-                steal = min(span / 2, Q(len(clusters), 8))
+                # A slashed grace takes half the usual time. Preserve the
+                # existing on-beat cap and keep all pitches of a chord together.
+                lengths = [Q(1, 16) if c[0].event.node.find("grace").get("slash") == "yes"
+                           else Q(1, 8) for c in clusters]
+                total = sum(lengths, ZERO)
+                steal = min(span / 2, total)
                 on_beat = q - steal < previous or not q or q in caesuras
                 start = q if on_beat else q - steal
                 if on_beat:
                     for n in main:
                         n.start += steal
-                for i, cluster in enumerate(clusters):
+                for cluster, length in zip(clusters, lengths, strict=True):
+                    end = start + steal * length / total
                     for n in cluster:
-                        n.start = start + steal * i / len(clusters)
-                        n.end = start + steal * (i + 1) / len(clusters)
+                        n.start, n.end = start, end
+                    start = end
             previous = max(previous, max((n.end for n in main), default=q))
 
 

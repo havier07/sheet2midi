@@ -1,14 +1,15 @@
 """Deterministic, offline MusicXML 4.0 normalization. One sanitizer per job."""
+import logging
+import re
 from collections import Counter, defaultdict
 from fractions import Fraction
 from pathlib import Path
-import re
 from threading import Lock
 from unicodedata import category
 
 from lxml import etree
 
-from ._rhythm import Measure, audit, voice_of
+from ._rhythm import Measure, RhythmEvidence, audit, notation, repair_rhythm, voice_of
 from ._structure import expand_measures
 from .ingestion import parse_musicxml
 
@@ -78,6 +79,43 @@ def _remove(node):
         parent.remove(node)
 
 
+def repair_omr(root, evidence: RhythmEvidence):
+    """Use page-local hints before stitching changes IDs, measures and divisions."""
+    homr = any((n.text or "").lower().startswith("homr") for n in root.iter("software"))
+    log = []
+    for part in root.iterfind("part"):
+        repair_rhythm(part, evidence, log, homr=homr)
+    for item in log:
+        logging.getLogger(__name__).info("%s measure=%s", item["action"], item["measure"])
+    return log
+
+
+def _chord_tuplets(bar):
+    # Verovio opens tuplets on the chord leader. Deduplicate *before*
+    # spanner pairing, otherwise the last duplicate start replaces the first.
+    head = None
+    seen = set()
+    for note in bar.iterchildren("note", "backup", "forward"):
+        if note.tag != "note":
+            head = None
+            continue
+        if note.find("chord") is None or head is None or voice_of(note) != voice_of(head):
+            head = note
+            seen.clear()
+        for mark in note.findall("notations/tuplet"):
+            key = mark.get("type"), mark.get("number", "1")
+            if key in seen:
+                _remove(mark)
+                continue
+            seen.add(key)
+            if note is not head:
+                _remove(mark)
+                notation(head).append(mark)
+            if head.findtext("type") in {"quarter", "half", "whole"} and head.find("beam") is None:
+                mark.set("number", key[1])
+                mark.set("bracket", mark.get("bracket", "yes"))
+
+
 class MusicalSanityFilter:
     def __init__(self):
         self.sanitization_log: list[dict] = []
@@ -108,6 +146,10 @@ class MusicalSanityFilter:
             note.getparent().replace(note, replacement)
 
     def _clean_note(self, note):
+        if note.find("grace") is not None:
+            for tie in note.findall("tie") + note.findall("notations/tied"):
+                self.record(tie, "grace_tie_removed")
+                _remove(tie)
         pitch = _pitch(note)
         if pitch:
             step, octave, alter = pitch
@@ -192,6 +234,7 @@ class MusicalSanityFilter:
                                   "notations", "lyric", "articulations", "ornaments"):
                     self.record(item, "orphan_symbol")
                     bar.remove(item)
+            _chord_tuplets(bar)
         self._spanners(part)
         for bar in part.iterfind("measure"):
             self._directions(bar)
@@ -202,6 +245,8 @@ def _set_ties(note, kinds):
     existing = {el.get("type"): el for el in note.findall("tie")}
     for tie in note.findall("tie"):
         note.remove(tie)
+    if note.find("grace") is not None:
+        return
     anchor = note.find("duration")
     if anchor is None:
         anchor = note.find("pitch")
@@ -214,19 +259,43 @@ def _set_ties(note, kinds):
             anchor = tie
 
 
-def _ties(bars: list[Measure], sanity: MusicalSanityFilter):
+def _tie_events(bar, sanity):
+    leaders = {}
+    for onset, note in bar.events:
+        if note.tag != "note" or note.find("cue") is not None or note.find("grace") is not None:
+            continue
+        pitch = _pitch(note)
+        if pitch is None:
+            continue
+        key = (*voice_of(note), pitch)
+        leader, kinds = leaders.setdefault((onset, key), (note, set()))
+        for mark in note.findall("tie") + note.findall("notations/tied"):
+            tag = mark.tag, mark.get("type")
+            if tag in kinds:
+                sanity.record(mark, "duplicate_tie_removed")
+                _remove(mark)
+            elif note is not leader:
+                # Retain a unique endpoint even if only the duplicate pitch
+                # carried it. The leader can be both a stop and a new start.
+                _remove(mark)
+                if mark.tag == "tie":
+                    leader.find("duration").addnext(mark)
+                else:
+                    notation(leader).append(mark)
+            kinds.add(tag)
+    for (onset, key), (leader, _) in leaders.items():
+        yield onset, leader, key
+
+
+def _ties(bars: list[Measure], sanity: MusicalSanityFilter, *, linear=True):
     # Match each pitch independently. A close on one chord member must not
     # consume the pending starts on the other pitches or on another staff.
     previous = {}
     pending = {}
     for bar in bars:
-        for onset, note in bar.events:
-            if note.tag != "note" or note.find("cue") is not None:
+        for onset, note, key in _tie_events(bar, sanity):
+            if not linear:
                 continue
-            pitch = _pitch(note)
-            if pitch is None:
-                continue
-            key = (*voice_of(note), pitch)
             marks = note.findall("tie") + note.findall("notations/tied")
             kinds = {mark.get("type") for mark in marks} & {"start", "stop"}
             prior = None
@@ -261,14 +330,9 @@ def _ties(bars: list[Measure], sanity: MusicalSanityFilter):
             sanity.record(mark, "orphan_symbol")
             _remove(mark)
         # Keep the audible open end for S1B in the standard MusicXML slot.
-        notation = note.find("notations")
-        if notation is None:
-            notation = etree.Element("notations")
-            index = next((i for i, child in enumerate(note)
-                          if child.tag in {"lyric", "play", "listen"}), len(note))
-            note.insert(index, notation)
-        if notation.find("tied[@type='let-ring']") is None:
-            etree.SubElement(notation, "tied", type="let-ring")
+        marks = notation(note)
+        if marks.find("tied[@type='let-ring']") is None:
+            etree.SubElement(marks, "tied", type="let-ring")
 
 
 def _signature(key):
@@ -363,10 +427,13 @@ class DeterministicSanitizer:
                 for i, lyric in enumerate(item.iterfind("lyric"), 1):
                     self.lyric_ids.add(lyric_id(note_id, lyric.get("number", str(i))))
 
-    def sanitize(self, xml: bytes | str) -> bytes:
+    def sanitize(self, xml: bytes | str, *, omr=False) -> bytes:
         root = parse_musicxml(xml.encode("utf-8") if isinstance(xml, str) else xml)
         sanity = MusicalSanityFilter()
         self.sanitization_log = sanity.sanitization_log
+        if omr:
+            # Detached OMR exports without a raster can still use exact repair.
+            self.sanitization_log.extend(repair_omr(root, RhythmEvidence()))
         self.cue_note_ids.clear()
         self.ossia_note_ids.clear()
         self.ossia_staves.clear()
@@ -378,8 +445,7 @@ class DeterministicSanitizer:
             expand_measures(part)
             sanity.apply(part)
             bars = audit(part, self.sanitization_log)
-            if not has_voltas:
-                _ties(bars, sanity)
+            _ties(bars, sanity, linear=not has_voltas)
             _accidentals(bars)
             self._identify(part)
         get_musicxml40_schema().assertValid(root)

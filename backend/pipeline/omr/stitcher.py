@@ -9,11 +9,12 @@ from math import lcm
 from lxml import etree
 
 from backend.pipeline._lexicon import DRUMS, PROGRAMS, label
-from backend.pipeline._rhythm import _meter
+from backend.pipeline._rhythm import _meter, scale_units
 from backend.pipeline._structure import decimal_text
 from backend.pipeline._tempo import _metric
+from backend.pipeline.cv_verifier import restore_slashes, verify_page
 from backend.pipeline.ingestion import parse_musicxml
-from backend.pipeline.sanitizer import _pitch, _set_ties
+from backend.pipeline.sanitizer import _pitch, _set_ties, repair_omr
 from backend.pipeline.text_classifier import metronome_mark
 from backend.pipeline.unfolder import _read_part
 
@@ -118,7 +119,7 @@ def _before_notes(bar, item):
     bar.insert(index, item)
 
 
-def apply_page_context(raw, page, job_id):
+def apply_page_context(raw, page, job_id, slash_votes=None):
     root = parse_musicxml(raw)
     parts = _parts(root)
     size = system_size(page, parts)
@@ -133,6 +134,11 @@ def apply_page_context(raw, page, job_id):
     if any("Audiveris" in (s.text or "") for s in root.iter("software")):
         _verify_notation(parts, page, size, owners)
     _add_tempos(parts, page, marks, size)
+    votes = {} if slash_votes is not None else None
+    repair_omr(root, verify_page(root, page, votes=votes))
+    if slash_votes is not None:
+        # Index after demotions. Keep only scalar scores across pages.
+        slash_votes.append({i: votes[g] for i, g in enumerate(root.iter("grace")) if g in votes})
     return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
 
 
@@ -445,12 +451,7 @@ def _normalize_divisions(parts, starts):
                 ratio = units / source
                 if ratio == 1:
                     continue
-                for field in item.iter("duration", "offset"):
-                    field.text = decimal_text(Fraction(field.text) * ratio)
-                for element in item.iter("note", "grace"):
-                    for name in ("attack", "release", "make-time"):
-                        if name in element.attrib:
-                            element.set(name, decimal_text(Fraction(element.get(name)) * ratio))
+                scale_units(item, ratio)
             # Audiveris may size a full rest to another part's overfull bar.
             # The sanitizer resets it to the meter. Move its matching rewind
             # with it, or the following voice would start before beat zero.
@@ -706,7 +707,7 @@ def count_systems(raw: bytes) -> int:
 
 
 def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bool = False,
-                 page_regions=None, score_regions=None) -> bytes:
+                 page_regions=None, score_regions=None, slash_votes=None) -> bytes:
     """Join in caller order. Keep tempo and repeat commands at their original
     offsets in the continuous parts so that the global unfolder sees each once.
     Independent movements must not consume one another's partial bars or ties.
@@ -714,6 +715,9 @@ def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bo
     roots = [parse_musicxml(page) for page in pages]
     if not roots:
         raise OMRError("E301", "No OMR pages")
+    if slash_votes:
+        restore_slashes({g: votes[i] for root, votes in zip(roots, slash_votes, strict=True)
+                         for i, g in enumerate(root.iter("grace")) if i in votes})
     if movements:
         # Audiveris embeds the private TEMP path in both metadata fields.
         for node in roots[0].xpath("identification/source | "

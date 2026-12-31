@@ -3,7 +3,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from decimal import Inexact
 from fractions import Fraction
-from itertools import count
+from itertools import count as counter
+from math import lcm
 
 from lxml import etree
 
@@ -11,6 +12,14 @@ from ._structure import decimal_text, insert_music
 
 ZERO = Fraction(0)
 Voice = tuple[str, str]  # staff, voice
+
+
+@dataclass
+class RhythmEvidence:
+    small: set = field(default_factory=set)
+    blank: set = field(default_factory=set)
+    watermark: set = field(default_factory=set)
+    tuplet_hints: dict = field(default_factory=dict)
 
 
 def voice_of(note) -> Voice:
@@ -39,6 +48,320 @@ def _meter(time) -> Fraction | None:
     if total <= 0:
         raise ValueError("Invalid meter")
     return total
+
+
+# Inferred groups are deliberately limited to simple, non-nested tuplets.
+_NORMAL = {3: 2, 5: 4, 6: 4, 7: 4}
+_VALUE = {"quarter": Fraction(1), "eighth": Fraction(1, 2), "16th": Fraction(1, 4)}
+_AFTER_MOD = {"stem", "notehead", "notehead-text", "staff", "beam", "notations",
+              "lyric", "play", "listen"}
+
+
+def _insert_before(note, tag, before):
+    child = etree.Element(tag)
+    note.insert(next((i for i, n in enumerate(note) if n.tag in before), len(note)), child)
+    return child
+
+
+def notation(note):
+    node = note.find("notations")
+    if node is None:
+        node = _insert_before(note, "notations", {"lyric", "play", "listen"})
+    return node
+
+
+def scale_units(node, ratio):
+    """Scale MusicXML division-based values together, including grace timing."""
+    for value in node.iter("duration", "offset"):
+        value.text = decimal_text(Fraction(value.text) * ratio)
+    for item in node.iter("note", "grace"):
+        for name in ("attack", "release", "make-time"):
+            if name in item.attrib:
+                item.set(name, decimal_text(Fraction(item.get(name)) * ratio))
+
+
+def _options(groups, lengths, hints):
+    """Yield (start, count, written type, change in quarters, visual support)."""
+    heads = [g[0] for g in groups]
+    for i, head in enumerate(heads):
+        for count, normal in _NORMAL.items():
+            run = heads[i:i+count]
+            if len(run) < count:
+                break
+            if any(n.find("pitch") is None or n.find("dot") is not None
+                   or n.findtext("type") not in _VALUE for n in run):
+                break
+            if any(n.findtext("type") != g[0].findtext("type") or n.find("dot") is not None
+                   for g in groups[i:i+count] for n in g[1:]):
+                continue
+            hint = hints.get(head)
+            mods = [n.find("time-modification") for n in run]
+            types = {n.findtext("type") for n in run}
+            old = sum(lengths[i:i+count], ZERO)
+            if any(m is not None for m in mods):
+                # A truncated triplet may end on the middle note. Require a
+                # whole beam, not an arbitrary slice of a longer beamed run.
+                if (count != 3 or not types <= {"16th", "eighth"}
+                        or sum(m is not None for m in mods) < 2
+                        or any(m is not None and (m.findtext("actual-notes"),
+                               m.findtext("normal-notes")) != ("3", "2") for m in mods)
+                        or [n.findtext("beam") for n in run] != ["begin", "continue", "end"]):
+                    continue
+                if any(d != _VALUE[n.findtext("type")] * (Fraction(2, 3) if mod is not None else 1)
+                       for n, mod, d in zip(run, mods, lengths[i:i+count], strict=True)):
+                    continue
+                if old != 1:
+                    yield i, count, "eighth", 1-old, 1
+                continue
+            kind = head.findtext("type")
+            if (len(types) != 1 or any(n.find("notations/tuplet") is not None for n in run)
+                    or any(d != _VALUE[kind] for d in lengths[i:i+count])):
+                continue
+            # Prefer two triplets to a sextuplet without an explicit 6.
+            # With mixed values or partial coverage require independent evidence.
+            if hint != count:
+                if count == 6 or any(n.find("beam") is not None for n in run):
+                    continue
+                # An isolated run or complete repeated triplets. Do not
+                # choose an arbitrary subset of a longer, unmarked run.
+                left = i
+                right = i + count
+                while left and lengths[left-1] == _VALUE[kind]:
+                    left -= 1
+                while right < len(heads) and lengths[right] == _VALUE[kind]:
+                    right += 1
+                if (kind != "quarter" or (right-left) % count or (i-left) % count
+                        or (count != 3 and right-left != count)):
+                    continue
+            yield i, count, kind, normal * _VALUE[kind] - old, int(hint == count)
+
+
+def _solve(groups, lengths, target, hints):
+    """Exact, bounded DAG over (next onset index, accumulated duration delta)."""
+    needed = target - sum(lengths, ZERO)
+    if not needed or len(groups) > 128:
+        return ()
+    options = defaultdict(list)
+    for i, count, kind, delta, supported in _options(groups, lengths, hints):
+        options[i].append((count, kind, delta, supported))
+    if not options:
+        return ()
+    states = [{} for _ in range(len(groups)+1)]
+    states[0][ZERO] = ((0, 0), ())
+    for i in range(len(groups)):
+        for change, (rank, path) in states[i].items():
+            for count, kind, delta, supported in [(1, None, ZERO, 0), *options[i]]:
+                dest = states[i+count]
+                score = (rank[0]+supported, rank[1]-int(kind is not None))
+                prior = dest.get(change+delta)
+                if prior is not None and prior[0] > score:
+                    continue
+                plan = path if not kind or path is None else (*path, (i, count, kind))
+                if prior and prior[0] == score and prior[1] != plan:
+                    plan = None  # Ambiguity survives unless a better path wins.
+                dest[change+delta] = score, plan
+    result = states[-1].get(needed)
+    return result[1] if result and result[1] else ()
+
+
+def _restore_brackets(groups, lengths, hints):
+    """Restore only the drawing when the written and sounding durations agree."""
+    for i, group in enumerate(groups):
+        head = group[0]
+        count = hints.get(head)
+        if not count or i+count > len(groups):
+            continue
+        run = groups[i:i+count]
+        if (any(n.findtext("type") != "quarter" or n.find("beam") is not None
+                or n.find("notations/tuplet") is not None
+                or n.findtext("time-modification/actual-notes") != str(count)
+                or n.findtext("time-modification/normal-notes") != str(_NORMAL[count])
+                for chord in run for n in chord)
+                or any(d != Fraction(_NORMAL[count], count) for d in lengths[i:i+count])):
+            continue
+        for note, kind in ((head, "start"), (run[-1][0], "stop")):
+            etree.SubElement(notation(note), "tuplet", type=kind, number="1", bracket="yes")
+
+
+def _write_group(groups, kind, divisions, durations):
+    count = len(groups)
+    normal = _NORMAL[count]
+    for i, group in enumerate(groups):
+        for note in group:
+            durations[note.find("duration")] = _VALUE[kind] * divisions * normal / count
+            note.find("type").text = kind
+            for mark in note.findall("notations/tuplet"):
+                parent = mark.getparent()
+                parent.remove(mark)
+                if not len(parent):
+                    note.remove(parent)
+            for mark in note.findall("beam") + note.findall("time-modification"):
+                note.remove(mark)
+            mod = _insert_before(note, "time-modification", _AFTER_MOD)
+            etree.SubElement(mod, "actual-notes").text = str(count)
+            etree.SubElement(mod, "normal-notes").text = str(normal)
+        head = group[0]
+        if kind != "quarter":
+            for level in range(1, 3 if kind == "16th" else 2):
+                beam = _insert_before(head, "beam", {"notations", "lyric", "play", "listen"})
+                beam.set("number", str(level))
+                beam.text = "begin" if not i else "end" if i == count-1 else "continue"
+        if i in (0, count-1):
+            etree.SubElement(notation(head), "tuplet", type="start" if not i else "stop",
+                             number="1", bracket="yes" if kind == "quarter" else "no")
+
+
+def _lanes(bar, divisions):
+    """Only edit independent voices with a full rewind. Leave interleaved
+    voices, cross-staff chords and partial backups to the normal audit."""
+    groups, gaps, keys = [], [], set()
+    lanes = []
+    for item in [*bar, None]:
+        if item is None or item.tag == "backup":
+            if not groups:
+                return []
+            key = voice_of(groups[0][0])
+            if key in keys or any(voice_of(n) != key for g in groups for n in g):
+                return []
+            keys.add(key)
+            lengths = [Fraction(g[0].findtext("duration", "0"))/divisions for g in groups]
+            end = sum(lengths, ZERO) + sum((Fraction(g.findtext("duration"))/divisions
+                                           for g in gaps), ZERO)
+            if item is not None and Fraction(item.findtext("duration")) != end*divisions:
+                return []
+            lanes.append((key, groups, lengths, gaps, end, item))
+            groups, gaps = [], []
+        elif item.tag == "forward":
+            if item.find("voice") is not None or item.find("staff") is not None:
+                return []
+            gaps.append(item)
+        elif item.tag == "note" and item.find("grace") is None:
+            if item.find("cue") is not None or item.find("rest[@measure='yes']") is not None:
+                return []
+            if item.find("chord") is None:
+                groups.append([item])
+            elif groups and groups[-1][0].findtext("duration") == item.findtext("duration"):
+                groups[-1].append(item)
+            else:
+                return []
+    return lanes
+
+
+def _check_heads(groups, lengths, target, evidence, log):
+    total = sum(lengths, ZERO)
+    candidates = []
+    for i, group in enumerate(groups):
+        for n in group:
+            if n not in evidence.small and n not in evidence.blank:
+                continue
+            if n.find("time-modification") is not None or n.find("beam") is not None:
+                continue
+            if len(group) > 1:
+                if n in evidence.blank and (total > target or n in evidence.watermark):
+                    candidates.append((i, n))
+            elif ((n in evidence.watermark and total == target and n.find("tie") is None)
+                  or (total-lengths[i] == target and (n in evidence.blank or i+1 < len(groups)))):
+                candidates.append((i, n))
+    if len(candidates) != 1:
+        return total
+    i, note = candidates[0]
+    bar = note.getparent()
+    if note in evidence.blank:
+        action = "PHANTOM_NOTE_REMOVED"
+        if total == target and len(groups[i]) == 1:
+            # An erased label may have been transcribed in place of silence.
+            # Preserve every other onset when its removal would leave a hole.
+            bar.replace(note, _rest(Fraction(note.findtext("duration")), voice_of(note)))
+            log.append({"action": action, "measure": bar.get("number")})
+            return total
+        bar.remove(note)
+        if len(groups[i]) > 1:
+            groups[i].remove(note)
+            head = groups[i][0]
+            if head.find("chord") is not None:
+                head.remove(head.find("chord"))
+            log.append({"action": action, "measure": bar.get("number")})
+            return total
+    else:
+        action = "MICRO_NOTE_DEMOTED"
+        note.remove(note.find("duration"))
+        note.insert(0, etree.Element("grace", slash="yes"))
+    log.append({"action": action, "measure": bar.get("number")})
+    groups.pop(i)
+    return total - lengths.pop(i)
+
+
+def repair_rhythm(part, evidence, log, *, homr=False):
+    """Repair prior to audit padding. Keep XSD divisions integral even for 7:4."""
+    divisions, meters = Fraction(1), {"*": Fraction(4)}
+    durations = {}
+    for bar in part.iterfind("measure"):
+        dynamic = False
+        for attr in bar.iterfind("attributes"):
+            if attr.find("divisions") is not None or attr.find("time") is not None:
+                dynamic |= any(n.tag == "note" for n in attr.itersiblings(preceding=True))
+            divisions = Fraction(attr.findtext("divisions", str(divisions)))
+            for time in attr.iterfind("time"):
+                if "number" not in time.attrib:
+                    meters.clear()
+                meters[time.get("number", "*")] = _meter(time)
+        if (dynamic or divisions <= 0 or bar.get("implicit") == "yes" or bar.get("number") == "0"
+                or any("cadenza" in (n.text or "").casefold() for n in bar.iter("words"))):
+            continue
+        lanes = _lanes(bar, divisions)
+        # HOMR aligns systems by inserting unvoiced gaps into otherwise full
+        # staves. Only remove mirrored overflow, never legitimate delayed entries.
+        mirrored = (homr and len(lanes) > 1 and len({lane[4] for lane in lanes}) == 1
+                    and len({meters.get(k[0], meters.get("*")) for k, *_ in lanes}) == 1
+                    and all((target := meters.get(k[0], meters.get("*")))
+                            and end > target and sum(lengths, ZERO) >= target
+                            for k, _, lengths, _, end, _ in lanes)
+                    and any(sum(lengths, ZERO) == meters.get(k[0], meters.get("*"))
+                            for k, _, lengths, _, _, _ in lanes))
+        revised = []
+        for key, groups, lengths, gaps, end, rewind in lanes:
+            target = meters.get(key[0], meters.get("*"))
+            if not target or (gaps and not mirrored):
+                continue
+            total = _check_heads(groups, lengths, target, evidence, log)
+            if total == target and evidence.tuplet_hints:
+                _restore_brackets(groups, lengths, evidence.tuplet_hints)
+            plan = _solve(groups, lengths, target, evidence.tuplet_hints)
+            for i, count, kind in plan:
+                _write_group(groups[i:i+count], kind, divisions, durations)
+                log.append({"action": "TUPLET_RESTORED", "measure": bar.get("number"),
+                            "voice": key[1], "count": count})
+            revised.append((target if plan else total, gaps, end, rewind))
+
+        # When a voice is still too long, preserve the relative timing of
+        # simultaneous attacks on the other staff. Removing *all* padding
+        # would turn real unisons into two separate MIDI attacks.
+        extent = max((total for total, *_ in revised), default=ZERO)
+        for total, gaps, end, rewind in revised:
+            remaining = extent-total if mirrored else ZERO
+            for gap in gaps:
+                keep = min(remaining, Fraction(gap.findtext("duration")) / divisions)
+                if keep:
+                    durations[gap.find("duration")] = keep*divisions
+                    remaining -= keep
+                    total += keep
+                else:
+                    bar.remove(gap)
+            if rewind is not None and total != end:
+                durations[rewind.find("duration")] = total*divisions
+
+    factor = lcm(*(v.denominator for v in durations.values()))
+    if factor > 1:
+        first = part.find("measure")
+        if first.find("attributes/divisions") is None:
+            attr = etree.Element("attributes")
+            etree.SubElement(attr, "divisions").text = "1"
+            first.insert(0, attr)
+        for node in part.iter("divisions"):
+            node.text = decimal_text(Fraction(node.text)*factor)
+        scale_units(part, factor)
+    for node, value in durations.items():
+        node.text = decimal_text(value*factor)
 
 
 def _rest(length, voice, *, full=False):
@@ -301,7 +624,7 @@ def _partials(bars):
 
 def audit(part, log: list[dict]) -> list[Measure]:
     voices = (v.text for v in part.iter("voice") if v.text and v.text.isdecimal())
-    next_voice = count(max(1, max(map(int, voices), default=1)) + 1)
+    next_voice = counter(max(1, max(map(int, voices), default=1)) + 1)
     divisions = Fraction(1)
     meters = {"*": Fraction(4)}
     bars = []

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -56,6 +56,7 @@ class RestoredPage:
     ocr_crops: tuple[OcrCrop, ...] = ()
     effective_dpi: float | None = None
     binarization: str = "sauvola"
+    watermark_boxes: tuple[BBox, ...] = ()
 
     @property
     def uvdoc_used(self) -> bool:
@@ -869,6 +870,8 @@ def preprocess_pdf(source: bytes | str | Path, *, max_pages: int = 30) -> Iterat
                 if labels:
                     erase_non_music(gray, labels, restored.staves, space, scan=True)
                     erase_non_music(restored.binary_wolf, labels, restored.staves, space, scan=True)
+                    restored = replace(restored, watermark_boxes=tuple(
+                        box.source_bbox for box in labels if is_watermark(box.text)))
                 yield restored
                 del gray, restored
             del restored_pages
