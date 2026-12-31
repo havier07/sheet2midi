@@ -11,8 +11,10 @@ from lxml import etree
 from backend.pipeline._lexicon import DRUMS, PROGRAMS, label
 from backend.pipeline._rhythm import _meter
 from backend.pipeline._structure import decimal_text
+from backend.pipeline._tempo import _metric
 from backend.pipeline.ingestion import parse_musicxml
 from backend.pipeline.sanitizer import _pitch, _set_ties
+from backend.pipeline.text_classifier import metronome_mark
 from backend.pipeline.unfolder import _read_part
 
 from . import OMRError
@@ -59,6 +61,63 @@ def _assign_instrument(definition, track, name, index):
             note.insert(pos, etree.Element("instrument", id=iid))
 
 
+def _add_tempos(parts, page, marks, size):
+    tracks = [part.findall("measure") for _, part in parts]
+    bars = tracks[0]
+    breaks = sorted({0, len(bars)} | {
+        i for track in tracks for i, bar in enumerate(track) if i < len(bars)
+        and bar.xpath("print[@new-system='yes' or @new-page='yes']")
+    })
+    for mark in marks:
+        value = metronome_mark(page, mark)
+        if not value or mark.staff_index % size:
+            continue
+        system = mark.staff_index // size
+        if system + 1 >= len(breaks):
+            continue
+        start, stop = breaks[system:system+2]
+        left, _, right, _ = page.staves[mark.staff_index].source_bbox
+        widths = [max(1, float(bar.get("width", "1"))) for bar in bars[start:stop]]
+        x = (mark.source_bbox[0] - left) / (right-left) * sum(widths)
+        target = start
+        for width in widths[:-1]:
+            if x < width:
+                break
+            target += 1
+            x -= width
+        column = [track[target] for track in tracks if target < len(track)]
+        unit, dotted, count = value
+        direction = etree.Element("direction", placement="above")
+        metro = etree.SubElement(etree.SubElement(direction, "direction-type"), "metronome")
+        etree.SubElement(metro, "beat-unit").text = unit
+        if dotted:
+            etree.SubElement(metro, "beat-unit-dot")
+        etree.SubElement(metro, "per-minute").text = str(count)
+        # Reuse the compiler's exact conversion to quarter notes per minute.
+        bpm = _metric(metro)[1]
+        existing = [Fraction(s) for bar in column for s in bar.xpath(".//sound/@tempo")]
+        printed = [m for bar in column for m in bar.iter("metronome")]
+        if printed:
+            if not existing and len(printed) == 1 and _metric(printed[0]) == ("bpm", bpm):
+                _before_notes(bars[target], etree.Element("sound", tempo=decimal_text(bpm)))
+            continue
+        if existing and bpm not in existing:
+            continue
+        if not existing:
+            etree.SubElement(direction, "sound", tempo=decimal_text(bpm))
+        _before_notes(bars[target], direction)
+
+    inferred = opening_bpm(marks)
+    if inferred and not any(t[0].xpath(".//sound[@tempo] | .//metronome") for t in tracks if t):
+        _before_notes(bars[0], etree.Element("sound", tempo=inferred))
+
+
+def _before_notes(bar, item):
+    index = next((i for i, node in enumerate(bar)
+                  if node.tag in {"note", "backup", "forward"}), len(bar))
+    bar.insert(index, item)
+
+
 def apply_page_context(raw, page, job_id):
     root = parse_musicxml(raw)
     parts = _parts(root)
@@ -73,13 +132,7 @@ def apply_page_context(raw, page, job_id):
             _assign_instrument(*parts[index], mark.text, index)
     if any("Audiveris" in (s.text or "") for s in root.iter("software")):
         _verify_notation(parts, page, size, owners)
-    bpm = opening_bpm(marks)
-    first = root.findall("part/measure[1]")
-    if bpm and first and not any(bar.xpath(".//sound[@tempo] | .//metronome") for bar in first):
-        bar = first[0]
-        index = next((i for i, node in enumerate(bar)
-                      if node.tag in {"note", "backup", "forward"}), len(bar))
-        bar.insert(index, etree.Element("sound", tempo=bpm))
+    _add_tempos(parts, page, marks, size)
     return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
 
 
@@ -448,13 +501,45 @@ def _vote(headers, previous):
     return best
 
 
-def _context(parts, starts):
+def _signature(node):
+    # Ignore page-local engraving positions and IDs. Keep changed mode,
+    # compound meters, clef octave, staff scope and part-symbol spans.
+    flags = ("symbol", "separator", "additional", "after-barline", "size",
+             "top-staff", "bottom-staff", "octave", "type")
+    return (node.tag, (node.text or "").strip(),
+            tuple((key, node.get(key)) for key in flags if key in node.attrib),
+            tuple(_signature(child) for child in node if isinstance(child.tag, str)))
+
+
+def _deduplicate(bar, state, *, first):
+    for attr in bar.findall("attributes"):
+        for node in list(attr):
+            tag = node.tag
+            if tag not in {"clef", "key", "time", "divisions", "staves", "part-symbol"}:
+                continue
+            staff = node.get("number", "1" if tag == "clef" else "*")
+            old = state.get((tag, staff))
+            # A part-wide declaration can also cancel a staff-specific override.
+            if staff == "*" and any(k == tag and n != "*" for k, n in state):
+                for key in list(state):
+                    if key[0] == tag:
+                        del state[key]
+                old = None
+            if not first and old is not None and _signature(old) == _signature(node):
+                attr.remove(node)
+            else:
+                state[tag, staff] = node
+        if not len(attr):
+            bar.remove(attr)
+
+
+def _context(parts, starts, *, movements=False):
     active = [{} for _ in parts]
     staves = [1] * len(parts)
     transposed = set()
     percussion = set()
     previous = None
-    for row in zip_longest(*(part.iterfind("measure") for part in parts)):
+    for index, row in enumerate(zip_longest(*(part.iterfind("measure") for part in parts))):
         headers = {}
         for i, bar in enumerate(row):
             if bar is None:
@@ -481,23 +566,34 @@ def _context(parts, starts):
             if bar is None:
                 continue
             state = active[i]
-            if bar in starts:
+            if movements and bar in starts:
+                state.clear()
+            missing = []
+            if bar in starts and state:
                 attr = headers[i]
+                # A page with no declaration, or a transition to individually
+                # numbered staves, can need explicit context for standalone
+                # readers. Inherited fields must never print a courtesy change.
+                # Across a repeat jump, a page can omit the signature needed
+                # by the returning reader. Ordinary page breaks inherit it.
+                unmarked = bar.find("barline/repeat") is not None and not attr.xpath("clef | key | time")
+                scoped = attr.xpath("key[@number] | time[@number]")
                 for (tag, staff), old in state.items():
+                    if tag not in {"key", "time", "clef"} or not (unmarked or scoped):
+                        continue
                     declared = {n.get("number", "1" if tag == "clef" else "*")
                                 for n in attr.iterfind(tag)}
                     if "*" not in declared and staff not in declared and not (staff == "*" and declared):
-                        _insert(attr, _copy(old))
-            for attr in bar.iterfind("attributes"):
-                for node in attr:
-                    if node.tag not in {"clef", "key", "time"}:
-                        continue
-                    staff = node.get("number", "1" if node.tag == "clef" else "*")
-                    if staff == "*":
-                        for key in list(state):
-                            if key[0] == node.tag:
-                                del state[key]
-                    state[node.tag, staff] = node
+                        inherited = _copy(old)
+                        inherited.set("print-object", "no")
+                        missing.append(inherited)
+            _deduplicate(bar, state, first=index == 0)
+            if missing:
+                attr = _header(bar)
+                if attr.find("divisions") is None:
+                    _insert(attr, _copy(state["divisions", "*"]))
+                for inherited in missing:
+                    _insert(attr, inherited)
 
 
 def _marks(note):
@@ -655,7 +751,7 @@ def stitch_pages(pages: Iterable[bytes], *, movements: bool = False, systems: bo
         if len(pairs) == len(parts) and all(_complementary(a, b) for a, b in pairs):
             for left, right in pairs:
                 _join(left, right, units)
-    _context(parts, starts)
+    _context(parts, starts, movements=movements)
     for part in parts:
         first = part.find("measure").get("number", "1")
         start = int(first) if first.isdecimal() else 1

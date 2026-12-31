@@ -3,18 +3,20 @@ from __future__ import annotations
 
 import ctypes
 import math
+import re
 import unicodedata
+from collections.abc import Iterator
 from contextlib import closing
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Literal
 
 import numpy as np
 import pypdfium2 as pdf
-import pypdfium2.raw as raw
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
+from pypdfium2 import raw
 
 from backend.core.schemas import ErrorCode
 from backend.core.security import SecurityError
@@ -43,10 +45,11 @@ class PdfPage:
     kind: Literal["vector", "scan"]
     rotation: int
     image: np.ndarray  # Gray8 render, or native-resolution L/RGB for an extracted scan
-    dpi: int | None
+    dpi: float | None
     text_boxes: tuple[TextBox, ...] = ()
     ocr_crops: tuple[OcrCrop, ...] = ()
     raw_stream: bytes | None = None
+    has_raster: bool = False
 
 
 def _render(page, dpi, bbox=(0., 0., 1., 1.)):
@@ -89,7 +92,11 @@ def _valid_text(text: str) -> bool:
     )
 
 
-def _text_layer(page):
+def is_watermark(text: str) -> bool:
+    return re.sub(r"\s+", "", text).casefold() in {"音乐", "音樂", "watermark"}
+
+
+def _text_layer(page, *, for_omr=False):
     valid, crops = [], []
     with closing(page.get_textpage()) as layer:
         # A missing glyph can vanish from extracted strings. Check PDFium's
@@ -117,6 +124,10 @@ def _text_layer(page):
                 text = ""
             if (ctypes.cast(obj.raw, ctypes.c_void_p).value not in broken
                     and raw.FPDFTextObj_GetFont(obj) and _valid_text(text)):
+                # Suppress only the text object in this in-memory render. Even
+                # a notehead directly beneath it survives, unlike a white box.
+                if for_omr and is_watermark(text) and raw.FPDFPageObj_SetIsActive(obj, False):
+                    continue
                 valid.append(TextBox(text, box))
             else:
                 # Padding in canvas units also prevents rounding away thin marks.
@@ -183,7 +194,8 @@ def _native_scan(page, obj):
     return np.ascontiguousarray(np.rot90(pixels, -page.get_rotation() // 90)), stream
 
 
-def triage_pdf(source: bytes | str | Path, *, max_pages: int = 30) -> Iterator[PdfPage]:
+def triage_pdf(source: bytes | str | Path, *, max_pages: int = 30,
+               for_omr: bool = False) -> Iterator[PdfPage]:
     """Iterate in file order. Use the upright image for CV, never the raw stream."""
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
     reader = None
@@ -205,8 +217,19 @@ def triage_pdf(source: bytes | str | Path, *, max_pages: int = 30) -> Iterator[P
                     except (PdfReadError, pdf.PdfiumError, KeyError, IndexError, TypeError):
                         pass  # unverified resources must take the rendering path
                 if native is not None:
-                    yield PdfPage(index, "scan", rotation, native[0], None, raw_stream=native[1])
+                    yield PdfPage(index, "scan", rotation, native[0], None,
+                                  raw_stream=native[1], has_raster=True)
                 else:
-                    boxes, crops = ((), ()) if scan else _text_layer(page)
+                    boxes, crops = ((), ()) if scan else _text_layer(page, for_omr=for_omr)
+                    has_raster = any(isinstance(o, pdf.PdfImage) for o in objects)
+                    if not has_raster and any(o.type == raw.FPDF_PAGEOBJ_FORM for o in objects):
+                        has_raster = next(page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]), None) is not None
+                    dpi = OMR_DPI
+                    if for_omr and not scan:
+                        # Render posters directly at working scale. Keep the
+                        # existing density for mixed pages and standard paper.
+                        side = max(page.get_size())
+                        if side * dpi / 72 > 4000:
+                            dpi = 72 * (4000 if has_raster else 3200) / side
                     yield PdfPage(index, "scan" if scan else "vector", rotation,
-                                  _render(page, OMR_DPI), OMR_DPI, boxes, crops)
+                                  _render(page, dpi), dpi, boxes, crops, has_raster=has_raster)

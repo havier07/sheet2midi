@@ -1,3 +1,46 @@
+# Sheet2Midi · OPT-1 ngày 01/01/2027
+
+## Kiểm tra Noir trên Windows
+
+Hai bản `tests/fixtures/Noir.pdf` và `tmp_samples/Noir.pdf` trùng SHA-256. Mỗi trang chỉ vẽ một ảnh 2.100 × 3.069 px, không có chữ PDF hay đường vector. Từ điển tài nguyên có ba XObject nên giữ nguyên điều kiện an toàn và dựng ảnh bằng PDFium. Cả ba trang đi qua nhánh scan. HOMR CPU trong `.venv-homr` nhận lần lượt 12, 12 và 4 khuông, trả 17 + 18 + 6 ô sau 63,87, 66,69 và 50,73 giây.
+
+| Đối chiếu với `tmp_out/s4c-check` | Trước | Sau |
+| --- | --- | --- |
+| M1 | Không có metronome hoặc sound tempo | MusicXML có `quarter`, `per-minute=88` và `sound tempo="88"`. MEI và SVG Verovio hiện ♩ = 88. Cả hai MIDI có 681.818 µs/phách đen ở tick 0 |
+| M18 và M36 | Mỗi ô lặp hai khóa, hóa biểu và 4/4 | Không còn khối `attributes` ở hai ô. Vẫn có đổi khóa khuông 2 sang Sol ở M40 và trở lại Fa ở M41 |
+| Mực ở phần thân chữ 音乐 | 1.552, 1.559 và 1.518 pixel xám dưới 200 | Cả ba vùng còn 0 pixel dưới 200. Dòng kẻ qua chữ trang 1 liên tục, cùng mức xám với đoạn bên trái. Đã xem lại nét nối trang 2 và đầu nốt trang 3 |
+| M10 tay trái | 8 nốt có cao độ | 8 nốt cùng cao độ và trường độ. Không tái hiện được nốt ma trong XML cũ. Không xóa nốt suy đoán |
+| Kiểm toán trường độ | 14 cảnh báo ở 7 ô | Vẫn còn 14 cảnh báo ở M4, M8, M10, M22, M32, M34, M38. M10 có 11/2 phách đen trên nhịp 4/4. Chưa có bản chép chuẩn độc lập |
+
+Đã đối chiếu vị trí ô, khuông, bè, cao độ và trường độ của từng nốt HOMR trên cả ba trang với bản cũ. Mã cuối dựng lại đúng từng pixel Gray8 đã đưa vào HOMR. Ghép và biên dịch lại từ XML thô của lượt chạy mới. Đọc lại `clean.mxl` đạt XSD 4.0, 41 ô, 859 ID khớp, 807 sự kiện, PPQN 960, sai lệch khứ hồi tối đa 6,67 × 10⁻¹² ms. Kết quả cục bộ ở [tmp_out/opt1/compiled](tmp_out/opt1/compiled/), ảnh và XML thô ở `tmp_out/opt1/p1` đến `p3`. Các tệp này được Git bỏ qua.
+
+## Thực hiện và giới hạn
+
+- PDF vector sạch dựng trực tiếp ở kích thước làm việc trên khổ lớn, lấy mẫu ngang để đo khuông và dùng ngưỡng cố định cho mặt nạ định tuyến. Giữ 300 DPI cho API triage mặc định và 400 DPI cho vùng lỗi CMap. PDF có ảnh lẫn chữ vẫn dùng ngưỡng cục bộ. UVDoc, khử bóng và dò nghiêng vốn đã được bỏ qua trên vector.
+- Trên PDF có chữ, ẩn đối tượng watermark trong bộ nhớ trước khi dựng ảnh. Trên PDF scan, dùng ảnh tích phân tìm cụm mực, xác nhận bằng OCR CJK cục bộ, nội suy nền theo cột và khôi phục dòng kẻ dựa vào hai bên. Dùng hình dạng nét chạm mép trên để bảo vệ đầu nốt và beam. Người dùng giữ nguyên tệp nguồn. Bộ lọc nhận diện các nhãn `音乐`, `音樂`, `watermark` và chữ ở lề, chưa kiểm chứng mọi phông hoặc watermark tùy ý.
+- Tìm cặp nét dấu bằng khi OCR mất dấu, phân tích đầu nốt, thân, cờ và chấm dôi phía trái. Khi không rõ, dùng nốt đen. Neo theo hệ và độ rộng ô nhịp. Nếu thiếu độ rộng, chia đều các ô trong hệ. Dùng phép quy đổi `Fraction` của compiler cho sound. Loại khai báo trùng sau khi ghép và biểu quyết hóa biểu. Giữ khai báo kế thừa ẩn khi thiếu dữ liệu ở dấu lặp hoặc khi chuyển phạm vi từng khuông. Đổi phiên bản khóa cache job PDF, ảnh và upload trực tiếp để tránh trả kết quả cũ.
+
+## Đo hiệu năng
+
+So với mã ở HEAD trước OPT-1, cùng máy và tệp, đo bằng `perf_counter`. Cột sau lấy trung vị từng trang trong 7 lượt, tính cả mở, dựng PDF và CV. Không tính engine và ghi PNG.
+
+| Mẫu vector | Trước, ms/trang | Sau, ms/trang | Số khuông trước và sau |
+| --- | --- | --- | --- |
+| Für Elise | 1.244,55 / 1.104,80 / 1.162,66 | 46,08 / 38,40 / 30,40 | 12 / 14 / 10 |
+| Crush | 1.005,34 / 722,42 | 33,18 / 16,82 | 16 / 4 |
+
+Riêng đo khuông, chuẩn hóa và tạo mặt nạ sau dựng ảnh mất 5,80–17,15 ms. Khi tính cả PDFium, lượt đầu trang 1 là 52,30 và 51,37 ms. Lượt chậm nhất trong 7 lần đo là 74,43 ms. **Chưa bảo đảm dưới 50 ms ở mọi lượt**. Mốc này chỉ áp dụng cho vector sạch.
+
+Trên vùng Gray8 1.800 × 2.719 px, tính trung bình và độ lệch chuẩn bằng `integral2` mất khoảng 166 ms so với 80 ms bằng `boxFilter` và `sqrBoxFilter`. Chọn bộ lọc hộp cho Niblack, Sauvola và Wolf. So với mã cũ, trung vị 5 lượt đo khuông giảm từ 50,02 xuống 10,74 ms, khử nền từ 220,80 xuống 127,37 ms và Sauvola từ 164,02 xuống 70,08 ms. Ảnh khử nền khác 11 trên 4.894.200 pixel, mặt nạ Sauvola giống từng pixel. Giữ Sauvola mặc định cho ảnh scan và tên trường `binary_wolf`. Có hàm Wolf riêng cho scan cũ.
+
+## Kiểm thử OPT-1
+
+- `.venv/Scripts/pytest.exe tests/test_opt1_noir_fixes.py -q --tb=short` qua 18/18 trong 8,09 giây, gồm ảnh scan thật, PDF vector tổng hợp, giao điểm dòng kẻ, hình thái glyph, tempo nhiều hệ, đổi khóa và phép tính Wolf.
+- `.venv/Scripts/pytest.exe -q --tb=short` qua **425/425 trong 98,27 giây**, gồm đủ 407 ca cũ và 18 ca OPT-1. Không bỏ qua ca nào. `git diff --check` qua.
+- `.venv/Scripts/pytest.exe -q tests/qa_benchmark.py --tb=short` qua 14/14 trong 11,69 giây.
+- `.venv/Scripts/python.exe -m backend.pipeline.cli tests/golden/g06.musicxml --out tmp_out/opt1/g06` xuất 7 sự kiện, PPQN 960, sai lệch 0 ms. `npm.cmd --prefix frontend run build` qua TypeScript và Vite 6.4.6, bước Vite mất 22,64 giây.
+- Ruff trên các mô-đun pipeline đã sửa và test mới còn SIM102 tại `_dark_screen.trim` có sẵn từ HEAD, ngoài phạm vi OPT-1.
+
 # Sheet2Midi · S5B ngày 30/12/2026
 
 **Đạt các gate kiểm thử cục bộ của S5B.** Giữ nguyên `.env` hiện có. Chưa triển khai dịch vụ công khai, chưa gọi GPU trả phí và chưa chạy container Linux.

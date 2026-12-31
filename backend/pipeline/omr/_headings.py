@@ -1,11 +1,10 @@
 """Read opening notation and left-margin part labels in S4A preview coordinates."""
-import re
 from difflib import get_close_matches
 from unicodedata import normalize
 
 from .._lexicon import DATA, DRUMS, PROGRAMS, label, words
 from .._ocr_engines import detect_words
-from ..text_classifier import SpatialClassifier
+from ..text_classifier import SpatialClassifier, scan_metronomes
 from ..text_ocr import OCRToken, ScriptAwareOCR, TextRegion
 
 
@@ -66,7 +65,7 @@ def headings(page, job_id, staff_count):
             t, b = t*end/h, b*end/h
             y = (t+b)/2
             margin = r <= left + dx and y >= top
-            if not margin and not top - 4*dy <= y <= top:
+            if not margin and not top - 7*dy <= y <= top:
                 continue
             crop = page.gray_clean[max(0, int(t*h)-3):int(b*h)+3,
                                    max(0, int(l*w)-3):int(r*w)+3]
@@ -82,6 +81,8 @@ def headings(page, job_id, staff_count):
         if box[2] <= left + dx and box[1] >= top - dy:
             text = _instrument(text) or text
         lines.append(OCRToken(text, box))
+    if not page.text_boxes:
+        lines.extend(scan_metronomes(page, staff_count, ocr))
     return SpatialClassifier(page).classify(lines)
 
 
@@ -90,14 +91,6 @@ def opening_bpm(annotations):
     for item in annotations:
         if item.role != "tempo" or item.staff_index != 0:
             continue
-        match = re.search(r"([♩♪𝅘𝅥𝅘𝅥𝅮]|bpm|m\.?m\.?|[Jj]?\s*=)\s*=?\s*(\d{2,3})\b",
-                          item.text, re.IGNORECASE)
-        if match:
-            bpm = int(match[2])
-            if 20 <= bpm <= 400:
-                if match[1] in ("♪", "𝅘𝅥𝅮"):
-                    return str(bpm//2) + (".5" if bpm % 2 else "")
-                return str(bpm)
         for term in words(item.text):
             if term in DATA["tempo_bpm"]:
                 inferred = str(DATA["tempo_bpm"][term])
