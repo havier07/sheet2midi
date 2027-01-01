@@ -60,7 +60,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
 
         from backend.pipeline.omr import OMRError
         from backend.pipeline.omr.editor_regions import preview_regions
-        from backend.pipeline.omr.router import OMRRouter, select_engine
+        from backend.pipeline.omr.router import OMRRouter
         from backend.pipeline.omr.stitcher import stitch_pages
         from backend.pipeline.preprocess import (
             PreprocessError,
@@ -91,7 +91,7 @@ def recognize_pages(pages, manual_corners, report, *, settings, jid, kind, eta=N
             if i > settings.max_pages_per_job:
                 raise OMRError("E105", "Too many restored pages")
             count = max(i, count)
-            engine = select_engine(page)
+            engine = router.engine_for(jid, page)
             name = "Audiveris" if engine == "audiveris" else "HOMR"
             profile = PageProfile(page.source_kind, len(page.staves), engine)
             progress = 15 + round(50 * (i - 1) / count)

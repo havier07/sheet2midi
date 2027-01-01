@@ -7,7 +7,7 @@ import numpy as np
 
 from .._rhythm import _lanes, audit, voice_of
 from .._structure import decimal_text
-from ..cv_verifier import _heads, _nearest, image_position
+from ..cv_verifier import _heads, _nearest, barlines, image_position
 from ..ingestion import parse_musicxml
 
 MAX_MEASURES = 6
@@ -54,9 +54,7 @@ def _system(page, start, count, size):
     ink = (gray < 155).astype(np.uint8)
     # A stem alone is not evidence of a boundary. Demand the exact number
     # of full-height separators and keep double barlines in one cluster.
-    cols = np.flatnonzero(ink[first-top:last-top].mean(0) >= .9)
-    lines = [round(group.mean()) for group in np.split(cols, np.flatnonzero(np.diff(cols) > s)+1)
-             if len(group)]
+    lines = barlines(ink[first-top:last-top], s)
     if len(lines) != count+1:
         return None
     cells, _ = _heads(ink, s)

@@ -210,8 +210,17 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
     } catch(e) { setError('Không thể xuất WAV · '+String(e)) }
     finally { setRendering(false) }
   }
-  const title=loaded?.name??pieces[score.id]??score.id
-  const baseName=loaded?title.replace(/\.[^.]+$/,'') || 'sheet':title
+  const baseName=loaded?loaded.name.replace(/\.[^.]+$/,'') || 'sheet':pieces[score.id]??score.id
+  const heading=useMemo(()=>{
+    if(!loaded) return {title:baseName,composer:''}
+    const doc=new DOMParser().parseFromString(score.mei,'application/xml')
+    const stmt=doc.querySelector('meiHead titleStmt')
+    const name=stmt?.querySelector('title')?.textContent?.trim()
+    const composer=stmt?.querySelector('persName[role="composer"], composer')?.textContent?.trim()
+    return {title:(name || baseName.replace(/_+/g,' ')).normalize('NFC'),
+      composer:composer?.normalize('NFC') || ''}
+  },[score.mei,loaded,baseName])
+  const {title,composer}=heading
   const [exporting,setExporting]=useState(false)
   async function exportScore(format:ExportFormat) {
     if(!loaded) return
@@ -284,7 +293,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
           <h2>Bản nhạc</h2>
           <button disabled={exporting} onClick={async()=>{
             open('');setExporting(true);setError('')
-            try {await printScore(score.mei,baseName)}
+            try {await printScore(score.mei,title,composer)}
             catch(e) {setError('Không thể in PDF · '+String(e))}
             finally {setExporting(false)}
           }}>.pdf (Bản in Clean Sheet)</button>
@@ -313,10 +322,10 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         try {await engine.replaceScore(next,id)}
         finally {setScore(next)}
       }}>
-      {(view,selection,edit)=><CleanSheetView score={view} title={title} clock={clock} zoom={zoom}
+      {(view,selection,edit)=><CleanSheetView score={view} title={title} composer={composer} clock={clock} zoom={zoom}
         selection={selection} edit={edit} report={setSheet} pageChange={setPages}
         pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
-    </HitlSplitEditor> : <CleanSheetView score={score} title={title} clock={clock} zoom={zoom}
+    </HitlSplitEditor> : <CleanSheetView score={score} title={title} composer={composer} clock={clock} zoom={zoom}
       report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
     {roll && !editing && <PianoRollCanvas engine={engine} clock={clock}/>}
     {message && <Status text={message} loading={!error && message.startsWith('Đang')}/>}

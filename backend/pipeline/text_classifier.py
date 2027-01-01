@@ -133,23 +133,25 @@ _PAGE_NUMBER = regex.compile(r"(?i)(?:page\s*)?[-–—]?\s*\d+\s*[-–—]?")
 _STRINGS = "①②③④⑤⑥⑦⑧⑨⑩"
 _METRONOME = regex.compile(
     r"(?i)(?:(?P<symbol>[♩♪𝅗𝅥𝅘𝅥𝅘𝅥𝅮])\s*(?P<dot>[.·•]?)\s*=?|\bbpm\s*[:=]?|"
-    r"\bm\.?m\.?\s*=?|^[Jj]?\s*=)\s*(?P<value>\d{2,3})\b|"
+    r"\bm\.?m\.?\s*=?|^(?P<approx>[jd]?)\s*=)\s*(?P<value>\d{2,3})\b|"
     r"\b(?P<suffix>\d{2,3})\s*bpm\b"
 )
 
 
-def _beat_glyph(page, box, staff_index):
+def _beat_glyph(page, box, staff_index, included=False):
     """Inspect a stem-up metronome mark just left of the equals sign."""
     gray = page.gray_clean
     h, w = gray.shape
     space = page.staffspace or 20
-    end = round(box[0]*w)
+    # DBNet sometimes includes the beat in the word box ("J = 120").
+    # A split "=" or a PDF text run usually starts *after* the glyph.
+    end = round(box[0]*w + (min(2*space, (box[2]-box[0])*w*.4) if included else 0))
     center = round((box[1]+box[3])*h/2)
     top = max(0, round(center-4*space))
     bottom = min(round(page.staves[staff_index].source_bbox[1]*h), round(center+2*space))
     crop = gray[top:bottom, max(0, end-round(5*space)):end]
     if not crop.size:
-        return "quarter", False
+        return None
     ink = cv2.threshold(crop, 0, 1, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
     # The nearest tall component must have a vertical stem, a wide base
@@ -182,7 +184,7 @@ def _beat_glyph(page, box, staff_index):
             for dx, dy, dw, dh, area in stats[1:]
         )
         return unit, dotted
-    return "quarter", False
+    return None
 
 
 def metronome_mark(page, annotation):
@@ -198,8 +200,40 @@ def metronome_mark(page, annotation):
     if match["symbol"]:
         unit = {"♪": "eighth", "𝅘𝅥𝅮": "eighth", "𝅗𝅥": "half"}.get(match["symbol"], "quarter")
         return unit, bool(match["dot"]), bpm
-    unit, dot = _beat_glyph(page, annotation.source_bbox, annotation.staff_index)
+    if match["approx"] is None:
+        return "quarter", False, bpm
+    glyph = _beat_glyph(page, annotation.source_bbox, annotation.staff_index, bool(match["approx"]))
+    # Preserve literal '= 88' in native text layers with a separately
+    # encoded music font. OCR guesses always require an actual note shape.
+    if not glyph and (match["approx"] or not page.text_boxes):
+        return None
+    unit, dot = glyph or ("quarter", False)
     return unit, dot, bpm
+
+
+def header_metadata(annotations):
+    """Read a centered title block and its smaller byline in page order."""
+    rows = sorted((a for a in annotations if a.zone == 1 and a.role in {"title", "composer"}
+                   and regex.search(r"\p{L}", a.text) and "�" not in a.text),
+                  key=lambda a: a.source_bbox[1])
+    centered = [a for a in rows if abs(_x(a)-.5) <= .13 and a.role == "title"]
+    if not centered:
+        return "", ""
+    main = max(centered, key=_height)
+    title, byline = [main.text], ""
+    bottom = main.source_bbox[3]
+    for row in rows:
+        if row.source_bbox[1] < bottom - .2*_height(main):
+            continue
+        if row in centered and _height(row) >= .82*_height(main):
+            if row.source_bbox[1]-bottom > _height(main):
+                break
+            title.append(row.text)
+            bottom = row.source_bbox[3]
+        elif (row in centered or row.role == "composer") and _height(row) >= .4*_height(main):
+            byline = regex.sub(r"(?i)^(?:composed by|music by|by|tác giả)\s*[:\-]?\s+", "", row.text)
+            break
+    return normalize("NFC", " ".join(title)), normalize("NFC", byline)
 
 
 def scan_metronomes(page, staff_count, ocr):

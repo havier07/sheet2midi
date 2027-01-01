@@ -6,6 +6,7 @@ import { rtl } from './KaraokeBar'
 interface Props {
   score: Score
   title: string
+  composer?: string
   zoom: number
   clock: AudioClockMaster
   seek: (ms: number) => void
@@ -78,7 +79,7 @@ const Page = memo(function Page({svg}: {svg: string}) {
   return <div ref={ref} className="engraving" dangerouslySetInnerHTML={{__html:svg}} />
 })
 
-export default function CleanSheetView({score, title, zoom, clock, seek, report, pageChange, pageSvg, edit, selection}: Props) {
+export default function CleanSheetView({score, title, composer, zoom, clock, seek, report, pageChange, pageSvg, edit, selection}: Props) {
   const root = useRef<HTMLDivElement>(null)
   const [layout,setLayout] = useState<Layout>()
   const [center,setCenter] = useState(1)
@@ -270,7 +271,7 @@ export default function CleanSheetView({score, title, zoom, clock, seek, report,
           {!i && <div className="scoreHeading">
             <h1>{title}</h1>
             <div><b>{study && 'Andante '}(♩ = {bpm})</b>
-              <i>{study ? 'Piano solo' : score.meta.stems.length + ' bè'}</i></div>
+              <i>{composer || (study ? 'Piano solo' : score.meta.stems.length + ' bè')}</i></div>
           </div>}
           <div style={{aspectRatio:layout ? layout.width+'/'+layout.height : '1/1.31'}}>
             {svg ? <Page svg={svg}/> : <div className="skeleton"/>}

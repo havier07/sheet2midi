@@ -218,7 +218,13 @@ class _Part:
             self.velocity = value
 
     def wedge(self, node, q, controls):
-        key, kind = node.get("number", "1"), node.get("type")
+        key, kind = (node.tag, node.get("number", "1")), node.get("type")
+        if node.tag == "dashes" and kind == "start":
+            # Only explicit dynamic extenders control expression. Keep
+            # their numbering independent of concurrent wedge spanners.
+            direction = node.getparent().getparent()
+            label = (direction.findtext("direction-type/words") or "").strip(" ().").casefold()
+            kind = {"cresc": "crescendo", "dim": "diminuendo"}.get(label)
         if kind in ("crescendo", "diminuendo"):
             start = min(76, self.expression) if kind == "crescendo" else self.expression
             self.wedges[key] = q, start, kind
@@ -234,7 +240,7 @@ class _Part:
     def direct(self, e, controls, expressive):
         q = e.onset_q
         for node in e.node.iter("sound", "pedal", "octave-shift", "words", "dynamics", "wedge",
-                                "string-mute", "swing"):
+                                "dashes", "string-mute", "swing"):
             if node.tag == "sound":
                 self.instruments.change(node, e.node.findtext("staff", "*"))
                 if node.get("dynamics"):
@@ -272,7 +278,7 @@ class _Part:
                 for child in node:
                     if child.tag in DATA["dynamics"]:
                         self.dynamic(child.tag, q, controls)
-            elif node.tag == "wedge" and expressive:
+            elif node.tag in {"wedge", "dashes"} and expressive:
                 self.wedge(node, q, controls)
             elif node.tag == "string-mute":
                 self.mute = node.get("type") == "on"

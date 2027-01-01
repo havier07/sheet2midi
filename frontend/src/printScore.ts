@@ -1,5 +1,5 @@
 // Separate pagination keeps playback, zoom and the live seven-page LRU untouched.
-export async function printScore(mei:string, title:string) {
+export async function printScore(mei:string, title:string, composer='') {
   const popup=window.open('','_blank')
   if(!popup) throw new Error('Hãy cho phép cửa sổ bật lên để in bản nhạc.')
   popup.opener=null
@@ -14,6 +14,8 @@ export async function printScore(mei:string, title:string) {
     section+section { break-before:page }
     header { text-align:center; font:600 15pt/10mm Georgia,serif; overflow:hidden;
       white-space:nowrap; text-overflow:ellipsis; height:10mm }
+    header:has(small) { line-height:6mm }
+    header small { display:block; font:italic 10pt/4mm Georgia,serif }
     img { display:block; width:190mm; height:259mm; object-fit:contain }
     footer { text-align:center; font-size:10pt; line-height:7mm }
     @media screen { section { margin-block:16px; box-shadow:0 6px 20px #0002 } }
@@ -45,6 +47,11 @@ export async function printScore(mei:string, title:string) {
             const section=doc.createElement('section')
             const heading=doc.createElement('header')
             heading.textContent=doc.title
+            if(composer && data.page===1) {
+              const credit=doc.createElement('small')
+              credit.textContent=composer
+              heading.append(credit)
+            }
             const image=doc.createElement('img')
             // Isolated SVG documents avoid collisions between glyph IDs.
             image.src=URL.createObjectURL(new Blob([data.svg],{type:'image/svg+xml'}))

@@ -5,7 +5,7 @@ from unicodedata import normalize
 from .._lexicon import DATA, DRUMS, PROGRAMS, label, words
 from .._ocr_engines import detect_words
 from ..text_classifier import SpatialClassifier, scan_metronomes
-from ..text_ocr import OCRToken, ScriptAwareOCR, TextRegion
+from ..text_ocr import OCRToken, ScriptAwareOCR, TextRegion, classify_script
 
 
 def _plain(text):
@@ -49,7 +49,38 @@ def _rows(tokens, dx, dy):
         yield " ".join(t.text for t in row), (min(left), min(top), max(right), max(bottom))
 
 
-def headings(page, job_id, staff_count):
+def _header_lines(page, boxes, ocr, dx, dy):
+    """Read lines with context. Recheck lost Vietnamese tones at word scale."""
+    h, w = page.gray_clean.shape
+    for _, box in _rows([OCRToken("", b) for b in boxes], dx, dy):
+        l, t, r, b = box
+        if b-t < 1.2*dy or r-l < 3*dx or (abs((l+r)/2-.5) > .13 and (l+r)/2 <= .66):
+            continue
+        crop = page.gray_clean[round(t*h):round(b*h), max(0, round(l*w)-4):round(r*w)+4]
+        latin = ocr.recognize(crop, TextRegion(box, "latin" if "latin" in ocr.engines else "cjk"))
+        if latin.confidence < .75:
+            continue
+        text = latin.text
+        if ("vi" in ocr.engines and classify_script(text) == "vi"
+                and ocr.engines["vi"] is not ocr.engines.get("latin")):
+            vi = ocr.recognize(crop, TextRegion(box, "vi"))
+            if vi.confidence >= .8 and _plain(vi.text) != _plain(text):
+                text = vi.text
+                pieces = text.split()
+                areas = sorted(bb for bb in boxes if l <= bb[0] and bb[2] <= r and t <= bb[1] < b)
+                if len(areas) == len(pieces):
+                    for i, (a, y, z, v) in enumerate(areas):
+                        word = page.gray_clean[max(0, round(y*h)-6):round(v*h)+6,
+                                               max(0, round(a*w)-3):round(z*w)+3]
+                        alt = ocr.recognize(word, TextRegion(areas[i], "vi"))
+                        if (alt.confidence > .9 and _plain(alt.text) == _plain(pieces[i])
+                                and len(normalize("NFD", alt.text)) > len(normalize("NFD", pieces[i]))):
+                            pieces[i] = alt.text
+                    text = " ".join(pieces)
+        yield OCRToken(text, box)
+
+
+def headings(page, job_id, staff_count, first_page=True):
     """Run DBNet only on the opening system. Prefer native PDF text when available."""
     h, w = page.gray_clean.shape
     space = page.staffspace or 20
@@ -57,13 +88,17 @@ def headings(page, job_id, staff_count):
     left, top = page.staves[0].source_bbox[:2]
     end = min(h, round((page.staves[staff_count-1].source_bbox[3] + 2*dy)*h))
     ocr = ScriptAwareOCR(job_id=job_id)
+    lines = []
     if page.text_boxes:
         tokens = ocr.read_page(page)
     else:
-        tokens = []
+        tokens, header = [], []
         for l, t, r, b in detect_words(page.gray_clean[:end]):
             t, b = t*end/h, b*end/h
             y = (t+b)/2
+            if y < top - 7*dy:
+                header.append((l, t, r, b))
+                continue
             margin = r <= left + dx and y >= top
             if not margin and not top - 7*dy <= y <= top:
                 continue
@@ -76,7 +111,8 @@ def headings(page, job_id, staff_count):
                 if _instrument(alt.text) or alt.confidence > token.confidence:
                     token = alt
             tokens.append(token)
-    lines = []
+        if first_page:
+            lines.extend(_header_lines(page, header, ocr, dx, dy))
     for text, box in _rows(tokens, dx, dy):
         if box[2] <= left + dx and box[1] >= top - dy:
             text = _instrument(text) or text

@@ -21,6 +21,15 @@ def image_position(note):
     return None
 
 
+def barlines(ink, space):
+    """Full-height separators in a staff/system crop. Group double bars."""
+    if not ink.size:
+        return []
+    cols = np.flatnonzero(ink.mean(axis=0) >= .9)
+    return [round(group.mean()) for group in np.split(cols, np.flatnonzero(np.diff(cols) > space)+1)
+            if len(group)]
+
+
 def rebase_strip(raw, top):
     """HOMR reports positions relative to its cropped recovery strip."""
     if not top or b"imgpos:" not in raw:

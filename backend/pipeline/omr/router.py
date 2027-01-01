@@ -10,7 +10,7 @@ from PIL import Image
 
 from backend.core.config import Settings, omr_deadline
 from backend.core.ports import OMREnginePort
-from backend.pipeline.cv_verifier import rebase_strip
+from backend.pipeline.cv_verifier import barlines, rebase_strip
 from backend.pipeline.preprocess import RestoredPage
 
 from . import OMRError
@@ -41,7 +41,7 @@ def _paired_rows(page):
 
 
 def _largest_system(page: RestoredPage) -> int:
-    """S4A has page-level boxes. Split only at clear inter-system whitespace.
+    """Prefer verified grand staves when annotations fill inter-system gaps.
 
     A barline crossing the gap keeps staves together even on a widely spaced
     system. For ambiguous layouts retain the conservative S4A page count.
@@ -60,13 +60,39 @@ def _largest_system(page: RestoredPage) -> int:
         else:
             size += 1
             largest = max(largest, size)
-    return largest
+    return 2 if largest > 2 and _grand_staff(page) else largest
+
+
+def _grand_staff(page, locked=False):
+    """Require repeated through-bars inside pairs and none across pairs.
+
+    A pedal row or ledger lines can consume most of the blank pixel rows.
+    Once established, tolerate a broken separator inside a pair on scans.
+    """
+    rows, s = page.staves, page.staffspace
+    if not rows or len(rows) % 2 or not s or any(row.lines != 5 for row in rows):
+        return False
+    h = len(page.gray_clean)
+    for i, (upper, lower) in enumerate(pairwise(rows)):
+        a, b = round(upper.source_bbox[3]*h), round(lower.source_bbox[1]*h)
+        if b <= a:
+            return False
+        if i % 2:
+            if b-a < 4*s or barlines(page.gray_clean[a:b] < 155, s):
+                return False
+        else:
+            top, bottom = round(upper.source_bbox[1]*h), round(lower.source_bbox[3]*h)
+            if len(barlines(page.gray_clean[top:bottom] < 155, s)) < (1 if locked else 2):
+                return False
+    return True
 
 
 def select_engine(page: RestoredPage) -> Literal["audiveris", "homr"]:
     if not page.staves:
         raise OMRError("E301", "No staves to recognize")
-    if any(staff.lines != 5 for staff in page.staves) or _largest_system(page) > 2:
+    if any(staff.lines != 5 for staff in page.staves):
+        return "audiveris"
+    if _largest_system(page) > 2:
         return "audiveris"
     return "homr"
 
@@ -80,10 +106,21 @@ class OMRRouter:
         self.pitched = audiveris or AudiverisEngine(self.settings, one_line_staves=False)
         self.cloud = self.settings.app_mode == 'cloud'
         self.remote = homr if self.cloud else None
+        self._piano_job = None
         self.engines = {
             "audiveris": audiveris or AudiverisEngine(self.settings),
             "homr": homr or HomrEngine(self.settings),
         }
+
+    def engine_for(self, job_id, page):
+        # Routers consume a document in order. Never carry a lock across
+        # jobs or use it to override a connected score or a percussion row.
+        if self._piano_job != job_id:
+            self._piano_job = None
+        if _grand_staff(page, self._piano_job == job_id):
+            self._piano_job = job_id
+            return "homr" if not self.cloud or self.remote else "audiveris"
+        return select_engine(page)
 
     @staticmethod
     def _png(page, name, economical=False):
@@ -113,6 +150,8 @@ class OMRRouter:
                     return self.remote.recognize(job_id, self._png(page, name),
                                                  timeout_sec=self.settings.omr_timeout_gpu_sec)
                 except OMRError as exc:
+                    if self._piano_job == job_id:
+                        raise
                     if notify:
                         notify(f"{exc.code} · Chuyển sang Audiveris CPU")
             elif notify:
@@ -154,7 +193,7 @@ class OMRRouter:
                        before_fusion=None, notify=None, slash_votes=None) -> bytes:
         timeout = omr_deadline(page_count, self.settings.omr_timeout_cpu_sec)
         deadline = monotonic() + timeout
-        name = select_engine(page)
+        name = self.engine_for(job_id, page)
         raw = self._recognize(job_id, page, name, timeout, notify)
         cuts = _paired_rows(page)
         if cuts and count_systems(raw) < len(cuts) - 1:

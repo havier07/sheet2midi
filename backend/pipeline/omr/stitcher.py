@@ -12,10 +12,11 @@ from backend.pipeline._lexicon import DRUMS, PROGRAMS, label
 from backend.pipeline._rhythm import _meter, scale_units
 from backend.pipeline._structure import decimal_text
 from backend.pipeline._tempo import _metric
-from backend.pipeline.cv_verifier import restore_slashes, verify_page
+from backend.pipeline.cv_symbols import restore_symbols
+from backend.pipeline.cv_verifier import barlines, restore_slashes, verify_page
 from backend.pipeline.ingestion import parse_musicxml
 from backend.pipeline.sanitizer import _pitch, _set_ties, repair_omr
-from backend.pipeline.text_classifier import metronome_mark
+from backend.pipeline.text_classifier import header_metadata, metronome_mark
 from backend.pipeline.unfolder import _read_part
 
 from . import OMRError
@@ -86,6 +87,13 @@ def _add_tempos(parts, page, marks, size):
                 break
             target += 1
             x -= width
+        if size == 2 and page.staffspace:
+            h, w = page.gray_clean.shape
+            top = page.staves[mark.staff_index].source_bbox[1]
+            bottom = page.staves[mark.staff_index+1].source_bbox[3]
+            lines = barlines(page.gray_clean[round(top*h):round(bottom*h)] < 155, page.staffspace)
+            if len(lines) == stop-start+1:
+                target = start + sum(edge <= mark.source_bbox[0]*w for edge in lines[1:-1])
         column = [track[target] for track in tracks if target < len(track)]
         unit, dotted, count = value
         direction = etree.Element("direction", placement="above")
@@ -119,11 +127,38 @@ def _before_notes(bar, item):
     bar.insert(index, item)
 
 
+def _metadata(root, marks):
+    title, byline = header_metadata(marks)
+    if not title or root.findtext("work/work-title") or root.findtext("movement-title"):
+        return
+    work = root.find("work")
+    if work is None:
+        work = etree.Element("work")
+        root.insert(0, work)
+    field = work.find("work-title")
+    if field is None:
+        field = etree.Element("work-title")
+        work.insert(int(work.find("work-number") is not None), field)
+    field.text = title
+    if byline:
+        info = root.find("identification")
+        if info is None:
+            info = etree.Element("identification")
+            root.insert(next(i for i, item in enumerate(root) if item.tag in
+                             {"defaults", "credit", "part-list"}), info)
+        if info.find("creator[@type='composer']") is None:
+            creator = etree.Element("creator", type="composer")
+            creator.text = byline
+            info.insert(0, creator)
+
+
 def apply_page_context(raw, page, job_id, slash_votes=None, after_repair=None):
     root = parse_musicxml(raw)
     parts = _parts(root)
     size = system_size(page, parts)
-    marks = headings(page, job_id, size)
+    marks = headings(page, job_id, size, not slash_votes)
+    if not slash_votes:
+        _metadata(root, marks)
     units = _normalize_divisions([p for _, p in parts], {p.find("measure") for _, p in parts})
     owners = fold_systems(root, parts, page, size, units, marks)
     parts = _parts(root)
@@ -138,6 +173,7 @@ def apply_page_context(raw, page, job_id, slash_votes=None, after_repair=None):
     repair_omr(root, verify_page(root, page, votes=votes))
     if after_repair is not None:
         after_repair(root)
+    restore_symbols(root, page, size, job_id)
     if slash_votes is not None:
         # Index after demotions. Keep only scalar scores across pages.
         slash_votes.append({i: votes[g] for i, g in enumerate(root.iter("grace")) if g in votes})
