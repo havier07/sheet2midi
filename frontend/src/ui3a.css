@@ -1,0 +1,65 @@
+select.darkSelect,select.darkSelect:is(:hover,:focus,:focus-visible,:active,[aria-expanded=true]) {
+  appearance:none;color-scheme:dark;color:#edf4ff;background:#23354e url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23bccde4' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") right 6px center / 15px no-repeat;
+  padding-inline:9px 25px;border:1px solid #ffffff14
+}
+select.darkSelect:open,select.darkSelect option {color-scheme:dark;background-color:#23354e;color:#edf4ff}
+select.darkSelect:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
+.speed .darkSelect+svg {display:none}
+.counter .keyName {min-width:110px;color:var(--mint);font-weight:600}
+.keyMenu.popup {position:fixed;width:174px;z-index:1050;max-height:calc(100dvh - 10px)}
+.keyMenu>.surface {padding:6px}
+.keyMenu button {width:100%;color:var(--mint);border-top:1px solid var(--line)}
+.keyWheel {position:relative;height:170px;overflow:hidden;touch-action:none;user-select:none;cursor:grab;
+  mask-image:linear-gradient(transparent,#000 36% 64%,transparent)}
+.keyWheel:active {cursor:grabbing}
+.keyWheel:before,.keyWheel [role=option] {position:absolute;inset:0 0 auto;line-height:34px;height:34px;text-align:center}
+.keyWheel:before {content:"";top:68px;border-radius:9px;background:#7fffd41c}
+.keyWheel [aria-selected=true] {color:var(--mint);font-weight:700}
+.viewport {overflow-anchor:none;scrollbar-gutter:stable}
+.sourceScroll {overflow:clip;position:relative}
+.sourcePage {visibility:hidden;position:absolute;inset:0 0 auto;transform-origin:0 0;will-change:transform}
+
+.library.popup {width:365px}
+.library>.surface,.cacheManager>.surface {display:flex;flex-direction:column;gap:9px}
+.libraryList,.savedList {min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain}
+.library .manage {flex:none;justify-content:center;color:var(--mint);background:#63efcb0d;border-top:1px solid var(--line);font-size:13px}
+.library .manage svg {margin:0}
+.quickScore,.summary,.cacheActions,.pills,.scoreActions,.badges,.scoreInfo form {display:flex;align-items:center;gap:6px}
+.quickScore button:first-child {min-width:0;flex:1}
+.quickScore button span,.scoreInfo .filename {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.quickScore small {margin-left:auto;flex:none}
+.quickScore button.danger {width:auto;justify-content:center}
+.quickScore button.danger svg,.danger {color:#ffacb7}
+@media (hover:hover) {
+  .quickScore:not(:hover,:focus-within) button.danger {opacity:0}
+}
+.library input,.cacheManager input {background:#0e192b;border:1px solid var(--line);padding:9px 12px;
+  border-radius:9px;font:inherit;color:inherit;min-width:0}
+.cacheManager input {flex:1}
+.cacheManager.jobPanel {width:min(850px,95vw)}
+.cacheManager>.surface {max-height:min(700px,88dvh)}
+.cacheManager .summary {color:var(--mint);font-weight:600}
+.pills,.cacheActions,.badges {flex-wrap:wrap}
+.pills button,.cacheActions button {border:1px solid var(--line);border-radius:22px;padding:0 13px;font-size:13px}
+.savedList {flex:1 1 auto;min-height:100px}
+.savedScore {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(100px,21%) auto;
+  gap:14px;align-items:center;padding:13px 5px;border-top:1px solid var(--line)}
+.savedScore:hover {background:#a6cff908}
+.scoreInfo {overflow-wrap:anywhere}
+.scoreInfo .filename,.badges,.scoreInfo small {font-size:12px;color:var(--muted);margin:3px 0 0}
+.badges b,.badges em {font-style:normal;padding:3px 6px;border-radius:6px;background:#7fffd413}
+.badges em {color:#ffcb89;background:#ffc07514}
+.cacheActions {padding-top:13px;border-top:1px solid var(--line)}
+.cacheActions .danger {margin-left:auto}
+.cacheConfirm h2 {margin-top:10px}
+.cacheConfirm p {line-height:1.65;overflow-wrap:anywhere}
+.cacheConfirm .danger {background:#772f41;color:white;padding-inline:16px}
+.emptyLibrary {align-items:center;justify-content:center;gap:20px}
+.emptyLibrary .openJob {background:var(--mint);color:var(--chrome);padding:8px 16px}
+@media(max-width:620px) {
+  .savedScore {grid-template-columns:auto minmax(0,1fr);gap:6px 12px}
+  .savedScore :is(.badges,.scoreActions) {grid-column:2}
+  .cacheManager .row {flex-wrap:wrap}
+  .cacheManager input[type=search] {min-width:135px}
+  .cacheActions .danger {margin:0}
+}

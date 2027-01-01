@@ -9,6 +9,8 @@ from uuid import uuid4
 from backend.core.errors import problem
 from backend.core.schemas import Job, JobStatus, ProgressEvent, StructuredError
 
+from .library import LibraryStore, TABLE, remember
+
 
 class _Database:
     def __init__(self, path: Path | str):
@@ -33,8 +35,9 @@ class _Database:
                 yield db
 
 
-class SQLiteJobStore(_Database):
+class SQLiteJobStore(LibraryStore, _Database):
     schema = (
+        TABLE,
         """CREATE TABLE IF NOT EXISTS jobs (
             job_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL
         )""",
@@ -60,7 +63,8 @@ class SQLiteJobStore(_Database):
                 (lookup, JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_WARNINGS)).fetchone())
 
     def create_or_get(self, content_hash: str, key: str | None = None, *,
-                      original_filename="", upload_lookup=None) -> tuple[Job, bool]:
+                      original_filename="", upload_lookup=None, cache_version=None,
+                      source=None, page_range="") -> tuple[Job, bool]:
         with self._connection(write=True) as db:
             if key:
                 prior = db.execute("SELECT content_hash FROM request_keys WHERE key=?", (key,)).fetchone()
@@ -85,6 +89,7 @@ class SQLiteJobStore(_Database):
                 db.execute("INSERT OR REPLACE INTO upload_cache VALUES (?, ?)", (upload_lookup, content_hash))
             if key:
                 db.execute("INSERT INTO request_keys VALUES (?, ?)", (key, content_hash))
+            remember(db, job, cache_version, source, page_range, upload_lookup)
             return job, True
 
     def publish_score(self, job_id: str, expected: int, staged: Path) -> bool:
@@ -94,6 +99,9 @@ class SQLiteJobStore(_Database):
             job = Job.model_validate_json(row[0])
             if job.score_version != expected:
                 return False
+            lookup = db.execute("SELECT MAX(lookup) FROM upload_cache JOIN job_cache USING(content_hash) "
+                                "WHERE job_id=?", (job_id,)).fetchone()
+            remember(db, job, lookup=lookup[0])
             job.score_version += 1
             job.updated_at = datetime.now(UTC)
             destination = staged.parent / f"v{job.score_version}"

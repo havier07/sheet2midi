@@ -57,7 +57,7 @@ export function SelectDropdown(props:ComponentPropsWithoutRef<'select'>) {
     if(open) list.current?.firstElementChild?.children[index]?.scrollIntoView({block:'nearest'})
   },[index,open])
   return <>
-    <select {...props} ref={trigger} aria-expanded={open} aria-controls={open?id:undefined}
+    <select {...props} className={("darkSelect "+(props.className??"")).trim()} ref={trigger} aria-expanded={open} aria-controls={open?id:undefined}
       aria-activedescendant={open?id+'-'+index:undefined}
       onPointerDown={e=>{
         if(e.button!==0 || props.disabled) return
@@ -90,6 +90,6 @@ export function SelectDropdown(props:ComponentPropsWithoutRef<'select'>) {
       aria-label={props['aria-label']??props.title} {...menu.props} onMouseDown={e=>e.preventDefault()}>
       {options.map((o,i)=><div key={i} id={id+'-'+i} role="option" aria-selected={o.selected}
         aria-disabled={o.disabled} data-active={index===i} onClick={()=>choose(i)}>{o.text}</div>)}
-    </AnimatedPopover>,document.body)}
+    </AnimatedPopover>,trigger.current?.closest('dialog')??document.body)}
   </>
 }

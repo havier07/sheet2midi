@@ -55,7 +55,8 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       resumed=false
       revision=engine.transportRevision
       previous=clock.time
-      const ms=scroll.sample(clock.time,now,speed,reset)
+      const ms=scroll.sample(engine.playing?clock.time:engine.read().ms,now,speed,reset)
+      if(speed) engine.visualTime=ms
       const mark=upper(marks,ms,m=>m.ms)-1
       if (mark!==active) {
         nav.children[active]?.removeAttribute('aria-current')
@@ -225,6 +226,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       document.removeEventListener('visibilitychange',resync,true)
       window.removeEventListener('roll-follow',resume)
       cancelAnimationFrame(animation)
+      engine.visualTime=undefined
       unsubscribe()
       observer.disconnect()
       window.removeEventListener('resize',monitor)

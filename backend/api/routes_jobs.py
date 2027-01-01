@@ -3,12 +3,13 @@ import base64
 import hashlib
 import json
 import re
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from zipfile import BadZipFile
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
@@ -91,6 +92,66 @@ def upload_hash(pages, direct):
 
 
 _OMR_CACHE_VERSION = "opt5.1"
+
+
+library = APIRouter(prefix="/api/jobs")
+
+
+def _local(request):
+    state = request.app.state
+    if state.config.app_mode != "local":
+        raise HTTPException(404, "Thư viện chỉ hỗ trợ lưu trữ cục bộ.")
+    return state
+
+
+def _library_call(operation, *args):
+    try:
+        return operation(*args)
+    except KeyError:
+        raise HTTPException(404, "Không tìm thấy bản nhạc.")
+    except ValueError:
+        raise HTTPException(409, "Tác vụ chưa hoàn tất hoặc thư mục không an toàn.")
+    except OSError:
+        raise HTTPException(503, "Không thể truy cập tệp. Hãy làm mới thư viện và thử lại.")
+
+
+@library.get("/cache")
+def saved_scores(request: Request, response: Response):
+    state = _local(request)
+    response.headers["Cache-Control"] = "no-store"
+    result = _library_call(state.jobs.library, state.storage.root, _OMR_CACHE_VERSION)
+    return {**result, "export_formats": available_formats(state.config)}
+
+
+class Title(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=160)
+
+
+@library.patch("/{job_id}/meta")
+def rename_score(request: Request, job_id: str, data: Title):
+    title = unicodedata.normalize("NFC", " ".join(data.title.split()))
+    if not title or any(unicodedata.category(c) == "Cc" for c in title):
+        raise HTTPException(422, "Tên bản nhạc không hợp lệ.")
+    return _library_call(_local(request).jobs.rename, job_id, title)
+
+
+async def _remove(request, scope, jid=None):
+    state = _local(request)
+    # Serialize with HITL staging, which runs outside the SQLite write transaction.
+    return await asyncio.get_running_loop().run_in_executor(
+        state.editor, _library_call, state.jobs.remove_scores, state.storage.root,
+        _OMR_CACHE_VERSION, scope, jid)
+
+
+@library.delete("/cache")
+async def clear_scores(request: Request, scope: Literal["stale", "all"]):
+    return await _remove(request, scope)
+
+
+@library.delete("/{job_id}")
+async def remove_score(request: Request, job_id: str):
+    return await _remove(request, "single", job_id)
 
 
 def _upload_lookup(sha256, indices):
@@ -229,8 +290,11 @@ async def submit(request: Request):
         reject()
     try:
         filename = filename.replace("\\", "/").split("/")[-1]
+        meta = {} if direct or config.app_mode == "cloud" else {
+            "cache_version": _OMR_CACHE_VERSION, "source": kind, "page_range": form.get("page_range", "").strip()
+        }
         job, created = await asyncio.to_thread(state.jobs.create_or_get, digest, key,
-                                               original_filename=filename, upload_lookup=lookup)
+                                               original_filename=filename, upload_lookup=lookup, **meta)
     except ValueError:
         reject("E106", 409)
     jid = job.job_id

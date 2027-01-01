@@ -156,7 +156,12 @@ def _player_timeline(timeline, perf, smf):
             for mark in measure.findall("direction/direction-type/rehearsal"):
                 if (label := (mark.text or "").strip()):
                     labels.setdefault(i, {})[label] = None
+    key = timeline.root.find("part/measure/attributes/key")
+    signature = {}
+    if key is not None and (fifths := key.findtext("fifths")) is not None:
+        signature = {"key": {"fifths": int(fifths), "mode": key.findtext("mode")}}
     return {
+        **signature,
         "bars": [{"tick": _tick(perf, m.onset_q), "number": m.number,
                   "pass": m.repeat_pass, "marks": list(labels.get(m.measure_seq_idx, ()))}
                  for m in timeline.measures],

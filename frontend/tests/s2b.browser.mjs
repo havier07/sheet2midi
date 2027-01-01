@@ -6,7 +6,8 @@ import {preview} from 'vite'
 import {chromium} from 'playwright-core'
 import {Settings,importer,exporter} from '@coderline/alphatab'
 
-const server=await preview({preview:{host:'127.0.0.1',port:4173,strictPort:true}})
+const server=await preview({preview:{host:'127.0.0.1',port:4173,strictPort:true,
+  ...(process.env.S2B_API?{proxy:{'/api':process.env.S2B_API}}:{})}})
 const base=server.resolvedUrls.local[0]
 const host=createServer((_,res)=>{
   res.setHeader('Content-Type','text/html')
@@ -17,6 +18,8 @@ const browser=await chromium.launch({channel:'chrome',headless:true})
 const errors=[]
 const measurements=[]
 const page=await browser.newPage({viewport:{width:1280,height:800}})
+// The sandbox is standalone unless the caller provides a local API for integration.
+if(!process.env.S2B_API) await page.route('**/api/jobs/cache',route=>route.fulfill({json:{items:[],total_bytes:0}}))
 page.setDefaultTimeout(10000)
 page.on('pageerror',e=>errors.push(e.message))
 page.on('console',m=>{
@@ -262,7 +265,7 @@ try {
   await position(1000)
   assert.equal(await page.locator('.sung').innerText(),'Hai')
   assert.deepEqual(errors,[])
-  for (const {id,fps} of measurements) assert.ok(fps>=57,id+' below 95% of 60 FPS')
+  for (const {id,fps} of measurements) assert.ok(fps>=58,id+' below 58 FPS')
 } finally {
   host.close()
   await browser.close()

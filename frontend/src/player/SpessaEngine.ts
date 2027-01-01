@@ -26,6 +26,7 @@ export class SpessaEngine {
   transportRevision=0
   private startFloor?:number
   private startClock() {
+    this.visualTime=undefined
     this.transportRevision++
     this.startFloor=this.position
     this.anchor={time:this.ctx!.currentTime,ms:this.position}
@@ -281,11 +282,17 @@ export class SpessaEngine {
     if(floor!==undefined && ms-floor>500) this.startFloor=undefined
     return {ctx, ms, playing:this.playing, floor}
   }
+  // The roll owns the smoothed frame while mounted. Other views use the compensated clock.
+  visualTime?:number
+  clockTime?:()=>number
   pause() {
     this.playRequest++
-    if (this.playing && !this.counting) this.position = this.read().ms
+    const freeze=this.playing && !this.counting
+    if (freeze) this.position = clamp(this.visualTime ?? this.clockTime?.() ?? this.read().ms,0,this.score.timing.duration)
+    this.anchor=undefined
     this.playing = false
     this.seq?.pause()
+    if(freeze && this.seq) this.seq.currentTime=this.position/1000
     this.synth?.stopAll()
     this.cancelClicks()
     this.notify()

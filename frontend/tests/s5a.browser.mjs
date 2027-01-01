@@ -137,7 +137,7 @@ try {
     await page.waitForFunction(()=>{
       const view=document.querySelector('.sourceScroll')
       const box=document.querySelector('.sourceBox').getBoundingClientRect()
-      return view.scrollLeft>0 && box.right<=view.getBoundingClientRect().right+1
+      return view.querySelector(".sourcePage").getBoundingClientRect().left<view.getBoundingClientRect().left && box.right<=view.getBoundingClientRect().right+1
     })
     assert.ok(await editor.locator('.sourceBox').evaluate(el=>{
       const b=el.getBoundingClientRect(), v=el.closest('.sourceScroll').getBoundingClientRect()
@@ -162,14 +162,14 @@ try {
       return parseFloat(box.style.left)<30 &&
         Math.abs(center-view.getBoundingClientRect().left-view.clientWidth/2)<2
     })
-    const firstScroll=await editor.locator('.sourceScroll').evaluate(el=>el.scrollLeft)
+    const firstScroll=await editor.locator('.sourcePage').evaluate(el=>el.getBoundingClientRect().left)
     await editor.locator('.text-warning tspan').last().click()
     await page.waitForFunction(first=>{
       const box=document.querySelector('.sourceBox')
       const view=box.closest('.sourceScroll')
       const region=box.getBoundingClientRect()
       const center=region.left+region.width/2
-      return parseFloat(box.style.left)>70 && view.scrollLeft>first+view.clientWidth &&
+      return parseFloat(box.style.left)>70 && view.querySelector(".sourcePage").getBoundingClientRect().left<first-view.clientWidth &&
         Math.abs(center-view.getBoundingClientRect().left-view.clientWidth/2)<2
     },firstScroll)
     assert.equal(await editor.getByLabel('Sửa lời').inputValue(),'L�i')

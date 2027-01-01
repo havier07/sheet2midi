@@ -7,6 +7,7 @@
 - [x] **UI-1 (Studio Core & Pre-flight):** Gỡ 3-Strike Piano Roll (`>= 58–60 FPS`, hết nhảy đầu phát & rung playhead), Pan khung nốt, Toggle trượt mượt, Motion `@keyframes` thật cho mọi popover/modal, `ToggleSwitch`, Web Audio DSP 400% + Limiter/Bass/Reverb/Smart Beat, phím tắt YouTube (`0–9`, `±5s`), Pre-flight Import + `page_range` + Hover Marquee.
 - [x] **UI-2 (HITL Studio Pro):** Gộp Ribbon Editor (nút nốt nhạc SVG, `♯/♭/♮` và `.` khóa theo khả năng API, Undo/Redo, nhảy thẳng tới ô cảnh báo OMR), Audible Preview, đồng bộ cuộn hai bên, Spotlight Ảnh nguồn + Resizable Split Pane.
 - [x] **OPT-5.1 (Waiting For Love):** SVG có 12/12 mũi tên, một hàng gạch (cresc.) M75 và một tempo 120. Tách pedal M100/M102 và ranh giới ô. M176 đủ 8 tie, 0 slur. Xác nhận D3 phách 4.5 M174. Khóa cache opt5.1. [Nghiệm thu](tmp_out/opt5_1/comparison.json).
+- [x] **UI-3A (phần 1, 2, 5) · 02/01/2027** — Tông gốc MusicXML/MIDI, bánh xe 12 tông và ±12 bán cung. Đồng bộ Pause, giữ tâm zoom ảnh và khuông, thống nhất dropdown tối. Thư viện SQLite hỗ trợ đổi tên, chọn nhiều và dọn cache có xác nhận. Giữ API hủy v1 và WAV gốc. [Nghiệm thu](STATUS.md).
 
 ## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)
 - [ ] **M0:** Kiểm toán đồ thị ONNX của HOMR (KV-Cache / INT8) & chốt bảng 64 nhãn `s2m-symnet`.

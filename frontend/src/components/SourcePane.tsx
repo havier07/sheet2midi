@@ -17,58 +17,128 @@ export function Preview({base,apiKey,region}:{base:string;apiKey:string;region?:
     let src=''
     fetch(base+encodeURIComponent(file),{signal:controller.signal,headers:apiKey?{'X-API-Key':apiKey}:{}})
       .then(r=>{if(!r.ok) throw Error(); return r.blob()})
-      .then(blob=>{if(!controller.signal.aborted) setUrl(src=URL.createObjectURL(blob))})
+      .then(async blob=>{
+        if(controller.signal.aborted) return
+        // Decode before mounting. Otherwise the first frame can measure the
+        // alt-text placeholder and then pan to the decoded image during zoom.
+        const img=new Image()
+        img.src=src=URL.createObjectURL(blob)
+        await img.decode()
+        if(!controller.signal.aborted) setUrl(src)
+      })
       .catch(()=>{if(!controller.signal.aborted) setError(true)})
     return ()=>{controller.abort();if(src) URL.revokeObjectURL(src)}
   },[base,file,apiKey])
   const [x,y,right,bottom]=region?.source_bbox??[0,0,1,1]
-  const [zoom,setZoom]=useState<number>()
+  const [fit,setFit]=useState(false)
   const [overlay,toggle]=useState(true)
-  const drag=useRef({x:0,y:0})
-  const scale=zoom??clamp(.85/(right-x),1.15,6)
+  const manual=useRef<number|undefined>(undefined)
+  const magnify=useRef<(factor:number)=>void>(()=>{})
+  const reset=useRef<()=>void>(()=>{})
+  const transform=useRef({x:0,y:0,k:1})
   useLayoutEffect(()=>{
     const el=view.current
-    const image=el?.querySelector('img')
-    if(!el || !image) return
-    const center=()=>{
-      if(zoom===0 && image.naturalHeight) {
-        image.parentElement!.style.width=Math.min(el.clientWidth,el.clientHeight*image.naturalWidth/image.naturalHeight)+'px'
+    const page=el?.querySelector<HTMLElement>('.sourcePage')
+    if(!el || !page) return
+    let frame=0, ready=false, w=0, h=0, cx=0, cy=0
+    let target=transform.current
+    function render() {
+      const a=transform.current, b=target
+      const t=minimalMotion() || Math.abs(a.x-b.x)+Math.abs(a.y-b.y)+w*Math.abs(a.k-b.k)<.12 ? 1 : .26
+      const {x,y,k}=transform.current=t===1?b:{
+        x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),k:a.k+t*(b.k-a.k)
       }
-      const w=image.clientWidth,h=image.clientHeight
-      if(!w || !h) return
-      el.scrollTo({left:(x+right)/2*w-el.clientWidth/2,top:(y+bottom)/2*h-el.clientHeight/2,
-        behavior:minimalMotion()?'instant':'smooth'})
+      page!.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+k+')'
+      frame=t===1?0:requestAnimationFrame(render)
     }
-    const observer=new ResizeObserver(center)
-    observer.observe(image)
+    function aim(next:typeof target,instant=false) {
+      target=next
+      if(instant) {cancelAnimationFrame(frame);frame=0;transform.current=target}
+      if(!frame) render()
+    }
+    function center() {
+      // offsetWidth rounds to whole CSS pixels, which moves the spotlight at high zoom.
+      const css=getComputedStyle(page!)
+      w=parseFloat(css.width);h=parseFloat(css.height)
+      if(!(w>0 && h>0) || !page!.querySelector("img")?.naturalHeight) return
+      cx=(x+right)*w/2;cy=(y+bottom)*h/2
+      const box=page!.querySelector<HTMLElement>('.sourceBox')
+      if(box) {
+        const rect=getComputedStyle(box)
+        cx=parseFloat(rect.left)+parseFloat(rect.width)/2
+        cy=parseFloat(rect.top)+parseFloat(rect.height)/2
+      }
+      const fit=manual.current===0
+      const k=fit?Math.min(1,el!.clientHeight/h):manual.current??clamp(.85/(right-x),1.15,6)
+      aim({x:el!.clientWidth/2-(fit?w/2:cx)*k,
+        y:el!.clientHeight/2-(fit?h/2:cy)*k,k},!ready)
+      page!.style.visibility="visible"
+      ready=true
+    }
+    function zoom(factor:number,px?:number,py?:number) {
+      if(!ready) return
+      const from=transform.current
+      const k=manual.current=clamp(target.k*factor,.25,12)
+      setFit(false)
+      const ax=px??from.x+cx*from.k
+      const ay=py??from.y+cy*from.k
+      aim({x:ax+(from.x-ax)*k/from.k,y:ay+(from.y-ay)*k/from.k,k})
+    }
+    magnify.current=zoom
+    reset.current=center
+    function wheel(e:WheelEvent) {
+      e.preventDefault()
+      if(e.ctrlKey) {
+        const rect=el!.getBoundingClientRect()
+        zoom(Math.exp(clamp(-e.deltaY*.002,-.5,.5)),e.clientX-rect.left,e.clientY-rect.top)
+      } else aim({...target,x:target.x-e.deltaX,y:target.y-e.deltaY})
+    }
+    let drag={x:0,y:0}
+    el.onpointerdown=e=>{
+      if(!e.isPrimary || e.button!==0) return
+      el.setPointerCapture(e.pointerId)
+      aim(transform.current,true)
+      drag={x:e.clientX-target.x,y:e.clientY-target.y}
+    }
+    el.onpointermove=e=>{
+      if(el.hasPointerCapture(e.pointerId)) aim({...target,x:e.clientX-drag.x,y:e.clientY-drag.y},true)
+    }
+    el.addEventListener('wheel',wheel,{passive:false})
+    const image=page.querySelector('img')!
+    const decoded=()=>{if(!ready) center()}
+    image.addEventListener('load',decoded)
+    const size=()=>[page.offsetWidth,page.offsetHeight,el.clientWidth,el.clientHeight].join('/')
+    let dimensions=size()
+    const observer=new ResizeObserver(()=>{
+      const d=size()
+      if(dimensions!==d) center()
+      dimensions=d
+    })
+    observer.observe(page)
     observer.observe(el)
     center()
-    return ()=>observer.disconnect()
-  },[url,x,y,right,bottom,zoom])
+    return ()=>{
+      image.removeEventListener('load',decoded)
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      el.onpointerdown=el.onpointermove=null
+      el.removeEventListener('wheel',wheel)
+    }
+  },[url,x,y,right,bottom])
   if(!region) return null
-  function magnify(factor:number) {
-    const el=view.current
-    if(el) setZoom(clamp((el.querySelector('img')?.clientWidth??el.clientWidth)/el.clientWidth*factor,.25,12))
-  }
   return <section className="sourcePane" aria-label="Ảnh nguồn">
     <div className="sourceTools">
       <span>Ảnh nguồn{region.approximate && ' · ước tính'}</span>
-      <button title="Thu nhỏ ảnh" onClick={()=>magnify(.8)}><Minus/></button>
-      <button title="Phóng to ảnh" onClick={()=>magnify(1.25)}><Plus/></button>
-      <button aria-pressed={zoom===0} onClick={()=>setZoom(zoom===0?undefined:0)}>Vừa khít</button>
+      <button title="Thu nhỏ ảnh" onClick={()=>magnify.current(.8)}><Minus/></button>
+      <button title="Phóng to ảnh" onClick={()=>magnify.current(1.25)}><Plus/></button>
+      <button aria-pressed={fit} onClick={()=>{
+        manual.current=fit?undefined:0;setFit(!fit);reset.current()
+      }}>Vừa khít</button>
       <ToggleSwitch label="Lớp phủ đối chiếu" checked={overlay} change={toggle}/>
     </div>
-    <div className="sourceScroll" ref={view} onPointerDown={e=>{
-      if(!e.isPrimary || e.button!==0) return
-      const el=e.currentTarget
-      el.setPointerCapture(e.pointerId)
-      drag.current={x:e.clientX+el.scrollLeft,y:e.clientY+el.scrollTop}
-    }} onPointerMove={e=>{
-      const el=e.currentTarget
-      if(el.hasPointerCapture(e.pointerId)) el.scrollTo(drag.current.x-e.clientX,drag.current.y-e.clientY)
-    }}>
+    <div className="sourceScroll" ref={view}>
       {error?'Không mở được ảnh nguồn.':!url?'Đang tải ảnh…':
-        <div className="sourcePage" style={{width:zoom===0?'100%':scale*100+'%'}}>
+        <div className="sourcePage">
           <img alt="Ảnh bản nhạc gốc" draggable={false} src={url}/>
           {overlay && <div className="sourceBox" data-estimate={region.approximate} style={{left:100*x+'%',top:100*y+'%',
             width:100*(right-x)+'%',height:100*(bottom-y)+'%'}}/>}

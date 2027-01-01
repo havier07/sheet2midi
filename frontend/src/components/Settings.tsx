@@ -3,7 +3,8 @@ import { ToggleSwitch } from './ToggleSwitch'
 import type { Preset } from '../audio/processing'
 import { AnimatedPopover } from './Motion'
 import { SelectDropdown } from './SelectDropdown'
-import { Bluetooth, Minus, Plus, X } from 'lucide-react'
+import { KeyWheel } from './KeyWheel'
+import { Bluetooth, X } from 'lucide-react'
 import type { SpessaEngine } from '../player/SpessaEngine'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import { useState } from 'react'
@@ -35,11 +36,7 @@ export default function Settings({engine,clock,close,motion}: {
       </SelectDropdown>
     </div>
     <div className="row">Chuyển tông
-      <div className="counter">
-        <button title="Giảm bán cung" disabled={mix.transpose<=-12} onClick={()=>engine.configure({transpose:mix.transpose-1})}><Minus/></button>
-        <button title="Tông gốc" onClick={()=>engine.configure({transpose:0})}>{mix.transpose>0?'+':''}{mix.transpose}</button>
-        <button title="Tăng bán cung" disabled={mix.transpose>=12} onClick={()=>engine.configure({transpose:mix.transpose+1})}><Plus/></button>
-      </div>
+      <KeyWheel engine={engine}/>
     </div>
     <div className="row"><span><Bluetooth size={16}/>Độ lệch Bluetooth</span>
       <button title="Đặt lại độ lệch" onClick={()=>{clock.offsetMs=0; setOffset(0)}}>{offset} ms</button>

@@ -1,3 +1,4 @@
+import { ScoreLibrary, type Saved } from './components/ScoreLibrary'
 import { AnimatedPopover, AnimatedModal } from './components/Motion'
 import { usePresence } from './components/usePresence'
 import { SelectDropdown } from './components/SelectDropdown'
@@ -7,7 +8,7 @@ import HitlSplitEditor from './components/HitlSplitEditor'
 import JobProgressPanel from "./components/JobProgressPanel"
 import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
 import { printScore } from './printScore'
-import { Pencil, FileUp, Check, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
+import { Pencil, FileUp, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
@@ -46,7 +47,7 @@ export default function App() {
   return <Library/>
 }
 
-type Loaded={name:string;ctx?:AudioContext;key:string;formats?:ExportFormat[]}
+type Loaded={title?:string;name:string;ctx?:AudioContext;key:string;formats?:ExportFormat[]}
 
 function saveBlob(blob:Blob,name:string) {
   const a=document.createElement('a')
@@ -87,13 +88,21 @@ function Library() {
         setUpload(undefined);setGp(undefined);setLoaded({name,ctx,key,formats});setId(job);bump(n=>n+1)
       }}/>}
     {gp ? <GuitarProViewer key={gp.name+gp.lastModified+gp.size} file={gp} close={()=>setGp(undefined)}/>
-      : <Player id={id} key={id+revision} select={setId}
+      : !id ? <main className="emptyLibrary">
+        <FileMusic/><h1>Thư viện trống</h1>
+        <button className="openJob" title="Nhập bản nhạc" onClick={()=>setUpload([])}><FileUp/>Nhập bản nhạc</button>
+        <button onClick={()=>setId('study')}>Mở bản nhạc mẫu</button>
+      </main>
+      : <Player id={id} apiKey={loaded?.key??''} openSaved={(s,formats)=>{
+        setLoaded({name:s?.filename??'',title:s?.title,key:loaded?.key??'',formats})
+        setId(s?.job_id??'')
+      }} key={id+revision} select={setId}
         openJob={()=>setUpload([])} loaded={pieces[id]?undefined:loaded} openGp={()=>input.current?.click()}/>}
   </div>
 }
 
-type LibraryProps={select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:Loaded}
-function Player({id,select,openGp,openJob,loaded}:LibraryProps & {id:string}) {
+type LibraryProps={apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:Loaded}
+function Player({id,select,openGp,openJob,loaded,apiKey,openSaved}:LibraryProps & {id:string}) {
   const [score,setScore] = useState<Score>()
   const [error,setError] = useState('')
   useEffect(()=>{
@@ -109,10 +118,10 @@ function Player({id,select,openGp,openJob,loaded}:LibraryProps & {id:string}) {
   },[id,select,loaded])
   if (error) return <><Status text={error}/>{select && <button onClick={()=>select('study')}>Về thư viện</button>}</>
   if (!score || score.id!==id) return <Status loading text="Đang mở bản nhạc…"/>
-  return <Studio score={score} select={select} openGp={openGp} openJob={openJob} loaded={loaded}/>
+  return <Studio score={score} apiKey={apiKey} openSaved={openSaved} select={select} openGp={openGp} openJob={openJob} loaded={loaded}/>
 }
 
-function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {score:Score}) {
+function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}:LibraryProps & {score:Score}) {
   const [score,setScore]=useState(initial)
   const [editing,setEditing]=useState(false)
   const [saving,setSaving]=useState(false)
@@ -136,13 +145,15 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
   const [pages,setPages] = useState('')
   const [svg,setSvg]=useState<string>()
   const [panel,open]=useState('')
-  const library=usePresence(panel==='pieces')
+  const [displayName,rename]=useState(loaded?.title)
   const downloads=usePresence(panel==='export')
   const settings=usePresence(panel==='settings')
   const [pendingPiece,setPendingPiece]=useState('')
   useEffect(()=>{
-    if(!library.content && pendingPiece) select?.(pendingPiece)
-  },[library.content,pendingPiece,select])
+    if(!pendingPiece) return
+    const timer=setTimeout(()=>select?.(pendingPiece),150)
+    return ()=>clearTimeout(timer)
+  },[pendingPiece,select])
   const [karaoke,setKaraoke] = useState(!!score.sync.lyrics.length)
   const [sheet,setSheet] = useState('Đang nạp Verovio WASM…')
   const [loading,setLoading] = useState(false)
@@ -160,6 +171,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
   useEffect(()=>{
     let start = performance.now(), frames = 0, last = 0
     localFont.load(score.tracks.map(t=>t.program)).catch(e=>setError(String(e))).finally(()=>setFont(false))
+    engine.clockTime=()=>clock.time
     const stop = clock.run(engine.read,(time,now)=>{
       frames++
       if (now-start >= 1000) {
@@ -188,14 +200,14 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
       if (peak.current) peak.current.value = engine.playing ? engine.level() : 0
       if (countdown.current) countdown.current.textContent = 'Đếm vào  '+(t/1000).toFixed(1)+' s'
     })
-    return stop
+    return ()=>{engine.clockTime=undefined;stop()}
   },[engine,clock,score,duration])
 
   useEffect(()=>()=>engine.destroy(),[engine])
 
   const started=useRef(false)
   useEffect(()=>{
-    if(loaded && !font && !sheet && !error && !started.current) {
+    if(loaded && !loaded.title && !font && !sheet && !error && !started.current) {
       started.current=true
       if(loaded.ctx?.state==='running' && !engine.playing && !loading) void toggle()
       else if(!engine.playing && !loading) setError('Bấm Phát để bật âm thanh.')
@@ -290,7 +302,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
     return {title:(name || loaded.name).normalize('NFC'),
       composer:composer?.normalize('NFC') || ''}
   },[score.mei,loaded,baseName])
-  const {title,composer}=heading
+  const title=displayName||heading.title, composer=heading.composer
   const [exporting,setExporting]=useState(false)
   async function exportScore(format:ExportFormat) {
     if(!loaded) return
@@ -329,11 +341,9 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         <button aria-expanded={panel==='pieces'} onClick={()=>menu('pieces')} title="Chọn bản nhạc">
           <FileMusic size={17}/><span>{title}</span><ChevronDown size={15}/>
         </button>
-        {library.content && <AnimatedPopover {...library.props} className="popup library">
-          <h2>Bản nhạc</h2>
-          {Object.entries(pieces).map(([id,label])=><button key={id} onClick={()=>{if(id!==score.id) setPendingPiece(id); open('')}}>
-            <small>{id==='study'?'♫':id}</small>{label}{id===score.id && <Check/>}</button>)}
-        </AnimatedPopover>}
+        {openSaved && <ScoreLibrary apiKey={apiKey} id={score.id} pieces={pieces} visible={panel==='pieces'}
+          choose={key=>{if(key!==score.id) setPendingPiece(key);open('')}}
+          close={()=>open('')} openSaved={openSaved} rename={rename}/>}
       </div>
       <button className="openJob" title="Nhập bản nhạc" onClick={openJob}><FileUp/></button>
       <button className="openGp" title="Mở hoặc thả tệp Guitar Pro" onClick={openGp}><Guitar/><span>Guitar Pro</span></button>
@@ -344,9 +354,9 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
           setEditing(!editing)
         }}><Pencil/><span>Sửa</span></button>}
       <div className="zoom">
-        <button title="Thu nhỏ" disabled={zoom<=60} onClick={()=>setZoom(zoom-10)}><Minus/></button>
+        <button title="Thu nhỏ" disabled={zoom<=60} onClick={()=>setZoom(z=>Math.max(60,z-10))}><Minus/></button>
         <button title="Khôi phục 100%" onClick={()=>setZoom(100)}>{zoom}%</button>
-        <button title="Phóng to" disabled={zoom>=160} onClick={()=>setZoom(zoom+10)}><Plus/></button>
+        <button title="Phóng to" disabled={zoom>=160} onClick={()=>setZoom(z=>Math.min(160,z+10))}><Plus/></button>
         <button title="Vừa chiều rộng" onClick={()=>setZoom(100)}><Maximize/></button>
       </div>
       <div className="right">

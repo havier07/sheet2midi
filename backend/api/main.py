@@ -20,7 +20,7 @@ from backend.core.rate_limit import TokenBucket
 from backend.pipeline._mei_bridge import _toolkit
 from backend.pipeline.sanitizer import get_musicxml40_schema
 
-from .routes_jobs import router, uploads
+from .routes_jobs import library, router, uploads
 
 settings = Settings()
 
@@ -48,6 +48,7 @@ async def start_services(app, config, stack):
         state.storage = LocalDiskStorage(root / "artifacts", config.artifact_ttl_hours)
         state.jobs = SQLiteJobStore(root / "jobs.db")
         state.events = SQLiteEventBus(root / "jobs.db")
+        state.jobs.recover_deletions(state.storage.root)
         state.jobs.recover_stale_jobs(state.storage)
         state.storage.cleanup_expired()
         state.jobs.invalidate_missing(state.storage.root)
@@ -66,6 +67,7 @@ def lifespan(app):
 
 app = FastAPI(title="Sheet2Midi", lifespan=lifespan)
 app.include_router(router)
+app.include_router(library)
 app.include_router(uploads)
 
 

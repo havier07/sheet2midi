@@ -1,3 +1,4 @@
+import { detectKey, type Signature } from './key.ts'
 import { apiBase } from '../apiBase.ts'
 export interface Interval { start_ms: number; end_ms: number }
 export interface Segment extends Interval { musicxml_note_id?: string; mei_xml_id: string; start_tick?: number; measure_seq_idx?: number }
@@ -63,6 +64,7 @@ export interface EditableEvent {
   source?:SourceRegion
 }
 export interface Timeline {
+  key?:Signature
   editor?:EditableEvent[]
   bars: {tick: number; number: string; pass: number; marks?: string[]}[]
   end: number
@@ -220,6 +222,9 @@ export function prepareScore(id:string,base:string,sync:SyncMap,timeline:Timelin
   }
   const tracks = [...channels.values()].sort((a,b) => a.channel - b.channel)
   if (!timeline) meta.stems=tracks.map(t=>t.name)
-  return {id, base, sync, meta, mei, midi, tracks, timing: timing(sync, meta)}
+  const sig=doc.querySelector('scoreDef keySig')?.getAttribute('sig')
+  const fallback=sig && /^([0-7])[sf]?$/.test(sig)?{fifths:Number(sig[0])*(sig.endsWith('f')?-1:1)}:undefined
+  const originalKey=detectKey(sync.events,meta.key??fallback)
+  return {id, base, sync, meta, mei, midi, tracks, originalKey, timing: timing(sync, meta)}
 }
 export type Score = Awaited<ReturnType<typeof loadScore>>

@@ -1,5 +1,5 @@
 import { minimalMotion } from '../motion'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useEffect, useRef, useState } from 'react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import { clamp, upper, type Score } from '../player/score'
 import { rtl } from './KaraokeBar'
@@ -97,6 +97,63 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
   selected.current=selection
   const followed = useRef('')
 
+  // SVG is vector. Scale the current page immediately, then let the browser
+  // repaint at the final CSS width without rebuilding Verovio's page map.
+  const [widthZoom,commitZoom]=useState(zoom)
+  const anchor=useRef<{el:Element;x:number;y:number}|undefined>(undefined)
+  useLayoutEffect(()=>{
+    const view=root.current!, pages=view.querySelector<HTMLElement>('.pages')!
+    const bounds=view.getBoundingClientRect()
+    const mid=(el:Element)=>{
+      const r=el.getBoundingClientRect()
+      return {el,x:r.left+r.width/2,y:r.top+r.height/2}
+    }
+    if(zoom===widthZoom) {
+      pages.style.transform=''
+      if(anchor.current) {
+        const {el,x,y}=anchor.current
+        anchor.current=undefined
+        if(el.isConnected) {
+          const after=mid(el)
+          view.scrollBy({left:after.x-x,top:after.y-y,behavior:'instant'})
+        }
+      }
+      return
+    }
+    if(!anchor.current) {
+      view.scrollTo({top:view.scrollTop,left:view.scrollLeft,behavior:'instant'})
+      const id=selection||clock.focus
+      const focus=id && document.getElementById(id)
+      const measure=focus && (focus.closest('.measure')??focus)
+      const visible=(r:DOMRect)=>r.bottom>=bounds.top && r.top<=bounds.bottom && r.right>=bounds.left && r.left<=bounds.right
+      if(measure && visible(measure.getBoundingClientRect())) anchor.current=mid(measure)
+      else {
+        let best=Infinity
+        for(const el of view.querySelectorAll('.measure')) {
+          if(!visible(el.getBoundingClientRect())) continue
+          const point=mid(el)
+          const dist=Math.hypot(point.x-bounds.left-bounds.width/2,point.y-bounds.top-bounds.height/2)
+          if(dist<best) {anchor.current=point;best=dist}
+        }
+      }
+      anchor.current??=mid(view.querySelector('[data-page="'+windowPage.current+'"]')??pages)
+    }
+    const {x,y}=anchor.current
+    const k=zoom/widthZoom
+    const left=pages.offsetWidth<view.clientWidth?(view.clientWidth-pages.offsetWidth)/2:0
+    const vx=x-bounds.left,vy=y-bounds.top
+    // Match the actual scroll limits when zooming back out to a centered page.
+    const extra=view.clientWidth*(zoom/100-1)
+    const desired=(vx+view.scrollLeft-left)*k-vx
+    const scroll=extra<0 ? extra/2 : clamp(desired,0,extra)
+    const tx=view.scrollLeft-left-scroll
+    const ty=Math.min(view.scrollTop,(vy+view.scrollTop)*(1-k))
+    pages.style.transformOrigin='0 0'
+    pages.style.transform='translate3d('+tx+'px,'+ty+'px,0) scale('+k+')'
+    const timer=setTimeout(()=>commitZoom(zoom),180)
+    return ()=>clearTimeout(timer)
+  },[zoom,widthZoom,clock,selection])
+
   // Export pristine Verovio output, before the playback highlights touch the DOM.
   useEffect(()=>{pageSvg?.(svgs.get(center))},[center,svgs,pageSvg])
 
@@ -158,7 +215,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     if (!layout) return
     const view = root.current!
     const observer = new IntersectionObserver(entries => {
-      if (target.current || seekingPage.current) return
+      if (target.current || seekingPage.current || anchor.current) return
       for (const e of entries) if (e.isIntersecting) {
         const p = Number((e.target as HTMLElement).dataset.page)
         windowPage.current = p
@@ -208,7 +265,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
         el.classList.add('active')
         painted.current.add(id)
       }
-      if(selected.current) return
+      if(selected.current || anchor.current) return
       const id = target.current ?? (follow ? clock.focus : undefined)
       if (!id || !layout) return
       const page = pages.current.get(id)
@@ -243,7 +300,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     if(!selection || !layout || layout.revision!==revision.current) return
     const page=pages.current.get(selection)
     if(!page) return
-    const key=layout.revision+'/'+selection+'/'+zoom
+    const key=layout.revision+'/'+selection
     if(!svgs.has(page)) {
       if(followed.current===key) return
       seekingPage.current=true
@@ -276,7 +333,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
       view.removeEventListener('wheel',done)
       el.classList.remove('edit-selected')
     }
-  },[selection,layout,svgs,zoom])
+  },[selection,layout,svgs])
 
   const bpm = Math.round(score.timing.tempos[0].bpm)
   const study = score.id === 'study'
@@ -291,7 +348,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     const times = clock.positions.get(note.id)
     if (times?.length) seek(times[Math.max(0,upper(times,clock.time,t=>t)-1)])
   }}>
-    <div className="pages" style={{width:zoom+'%'}}>
+    <div className="pages" style={{width:widthZoom+'%'}}>
       {Array.from({length:layout?.count ?? 1}, (_,i) => {
         const svg = Math.abs(center-i-1)<=1 && svgs.get(i+1)
         return <article key={i} data-page={i+1} className="paper">

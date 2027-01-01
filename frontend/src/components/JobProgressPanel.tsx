@@ -1,3 +1,4 @@
+import { Filename } from './Filename'
 import { cacheCheck, importPreflight, type ImportConfig, type Preflight } from '../utils/importPreflight'
 import { AnimatedModal } from './Motion'
 import { apiBase } from '../apiBase.ts'
@@ -235,16 +236,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
         const from=e.dataTransfer.getData('text/page')
         if(from!=='') {e.stopPropagation();e.preventDefault();move(+from,i)}
       }}>
-      {files.length>1 && <GripVertical/>}{i+1}. <span className="filename" onPointerEnter={e=>{
-        const el=e.currentTarget
-        const distance=el.scrollWidth-el.clientWidth
-        if(distance>0) {
-          el.style.setProperty('--travel',-distance+'px')
-          el.style.setProperty('--duration',Math.max(1.2,distance/60)+'s')
-          el.classList.add('overflow')
-        }
-      }} onPointerLeave={e=>e.currentTarget.classList.remove('overflow')}>
-        <i>{file.name.normalize('NFC')}</i></span>
+      {files.length>1 && <GripVertical/>}{i+1}. <Filename name={file.name}/>
       <small>{file.size<1048576?Math.ceil(file.size/1024)+' KB':(file.size/1048576).toFixed(1)+' MB'}</small>
       {files.length>1 && <>
         <button title="Đưa lên" disabled={busy||!i} onClick={()=>move(i,i-1)}><ArrowUp/></button>
