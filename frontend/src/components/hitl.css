@@ -37,10 +37,27 @@
 .durations small {position:absolute;top:1px;right:3px;font-size:9px;opacity:.8}
 .accidentals button,.editGroup .dot {font-size:22px;padding:0;min-width:23px}
 .editBar .history {margin-left:auto}
+.beatMeter {margin:0 5px;padding:5px 9px;border-radius:9px;background:#61e2bf12;color:var(--mint);font-variant-numeric:tabular-nums}
+.beatMeter[data-state=short] {color:#ffcd80;background:#ffc25014}
+.beatMeter[data-state=over] {color:#ff9caa;background:#f3587e20}
+.editGroup .saveDraft,.draftConfirm .saveDraft {background:var(--mint);color:#112537;margin:0 6px;font-weight:650;padding-inline:12px}
+.inspector {display:flex;flex-wrap:wrap;align-items:center;width:100%;border-top:1px solid var(--line);padding-top:4px}
+.editGroup.layoutTools {margin-left:auto}
+.editGroup .member,.editGroup .artic {background:#ffffff0c;margin:0 2px}
+.editGroup .artic {font-size:18px}
+.editGroup :is(.member,.artic,.dot)[aria-pressed=true] {color:var(--mint);background:#73ebcc26}
+.editGroup .darkSelect {margin:0 5px;min-height:28px}
+.hitl g.note {cursor:ns-resize;user-select:none;touch-action:none}
+.hitl .engraving .edit-range {outline:2px solid #299cb1;outline-offset:3px}
+.draftConfirm .row {justify-content:flex-end;gap:8px;flex-wrap:wrap}
+@media(max-width:850px) {
+  .inspector {overflow:auto;flex-wrap:nowrap;scrollbar-width:thin}
+  .editBar .history {max-width:100%;overflow:auto;scrollbar-width:thin}
+}
 .history small {color:var(--mint);background:#76efd211;border-radius:16px;padding:5px 10px;
   font-size:11px;text-align:center;min-width:90px;transition:color 150ms,background-color 150ms}
 .history small[data-saving=true] {color:#ffd08a;background:#e8a12617}
-.editBar .lyricMenu {top:calc(100% + 5px);right:10px;width:370px;transform-origin:top right}
+.editBar .lyricMenu {position:fixed;top:25%;left:50%;width:min(370px,95vw);transform-origin:top center}
 .lyricMenu>.surface {display:flex;align-items:center;gap:6px}
 .lyricMenu input {color:inherit;border-radius:6px;border:1px solid var(--line);background:#263247;
   padding:7px 10px;font:inherit;min-width:0;flex:1}

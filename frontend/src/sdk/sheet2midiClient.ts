@@ -55,13 +55,20 @@ export interface JobOptions {
   signal?:AbortSignal
 }
 
-export type ScoreEdit = {note_id:string} & (
+export type ScoreEdit = {note_id:string;new_id?:string} & (
   | {op:'UPDATE_PITCH';pitch:number}
   | {op:'UPDATE_DURATION';duration_q:string}
   | {op:'INSERT_REST';duration_q:string;position?:'before'|'after'}
   | {op:'INSERT_NOTE';pitch:number;duration_q:string}
   | {op:'TOGGLE_TIE'|'DELETE_EVENT'}
   | {op:'UPDATE_LYRIC';verse:string;text:string}
+  | {op:'SET_ACCIDENTAL';accidental:'sharp'|'flat'|'natural'}
+  | {op:'ENHARMONIC'|'TOGGLE_DOT'}
+  | {op:'ADD_CHORD_MEMBER';pitch:number}
+  | {op:'TOGGLE_REST';pitch?:number}
+  | {op:'TOGGLE_ARTICULATION';articulation:'staccato'|'accent'|'tenuto'}
+  | {op:'SET_DYNAMIC';dynamic:'pp'|'p'|'mp'|'mf'|'f'|'ff'|null}
+  | {op:'MOVE_VOICE';staff:number;voice:number}
 )
 
 export class Sheet2MidiClient {
@@ -171,6 +178,11 @@ export class Sheet2MidiClient {
     return (await this.request('/api/v1/jobs/'+encodeURIComponent(id)+'/score',{
       method:'PATCH',headers:{'If-Match':String(version),'Content-Type':'application/json'},
       body:JSON.stringify(changes)
+    })).json()
+  }
+  async restoreScore(id:string,version:number) {
+    return (await this.request('/api/v1/jobs/'+encodeURIComponent(id)+'/score/restore',{
+      method:'POST',headers:{'If-Match':String(version)}
     })).json()
   }
 }

@@ -135,7 +135,7 @@ export class SpessaEngine {
   }
 
   // Keep auditions off the sequencer channels and out of the offline render.
-  async preview(pitch:number | {ms:number;endMs:number}) {
+  async preview(pitch:number | {ms:number;endMs:number} | {pitch:number;start_ms:number;end_ms:number;velocity:number}[]) {
     if(this.playing) this.pause()
     this.stopPreview()
     const request=this.auditionRequest
@@ -161,8 +161,8 @@ export class SpessaEngine {
       schedule(()=>synth.noteOff(channel,pitch),250)
       return
     }
-    const {ms,endMs}=pitch
-    for(const event of this.score.sync.events) {
+    const {ms,endMs}=Array.isArray(pitch)?{ms:0,endMs:Infinity}:pitch
+    for(const event of Array.isArray(pitch)?pitch:this.score.sync.events) {
       if(event.start_ms>=endMs || event.end_ms<=ms) continue
       schedule(()=>synth.noteOn(channel,event.pitch,event.velocity),(event.start_ms-ms)/this.mix.speed)
       schedule(()=>synth.noteOff(channel,event.pitch),(Math.min(endMs,event.end_ms)-ms)/this.mix.speed)

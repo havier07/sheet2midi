@@ -12,7 +12,10 @@ interface Props {
   clock: AudioClockMaster
   seek: (ms: number) => void
   selection?:string
-  edit?:(id:string)=>void
+  edit?:(id:string,extend:boolean)=>void
+  range?:string[]
+  original?:boolean
+  dragPitch?:(id:string,delta:number,commit:boolean)=>void
   report: (message: string) => void
   pageChange: (value: string) => void
   pageSvg?: (svg:string|undefined) => void
@@ -80,7 +83,10 @@ const Page = memo(function Page({svg}: {svg: string}) {
   return <div ref={ref} className="engraving" dangerouslySetInnerHTML={{__html:svg}} />
 })
 
-export default function CleanSheetView({score, title, composer, zoom, clock, seek, report, pageChange, pageSvg, edit, selection}: Props) {
+export default function CleanSheetView({score, title, composer, zoom, clock, seek, report, pageChange, pageSvg, edit, selection,range,original,dragPitch}: Props) {
+  const [printedTempo,setPrintedTempo]=useState(false)
+  const drag=useRef<{id:string;y:number;delta:number;pointer:number}|undefined>(undefined)
+  const suppress=useRef(false)
   const root = useRef<HTMLDivElement>(null)
   const [layout,setLayout] = useState<Layout>()
   const [center,setCenter] = useState(1)
@@ -161,6 +167,10 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     const view = root.current!
     const doc = new DOMParser().parseFromString(score.mei, 'application/xml')
     const measures = [...doc.querySelectorAll('measure')]
+    const bpm=Math.round(score.timing.tempos[0].bpm)
+    setPrintedTempo(!!measures[0] && [...measures[0].querySelectorAll('tempo')].some(t=>
+      t.getAttribute('visible')!=='false' && (t.hasAttribute('mm') || !!t.textContent?.trim()) &&
+      Math.round(Number(t.getAttribute('midi.bpm')??t.getAttribute('mm')))===bpm))
     const ids = measures.map(m => m.getAttribute('xml:id')!)
     const staves = doc.querySelectorAll('scoreDef:first-of-type staffDef').length
     const w = worker.current = sharedWorker ??= new Worker(new URL('../workers/verovio.worker.ts',import.meta.url), {type:'module'})
@@ -198,7 +208,8 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
       width = next
       height = Math.max(1900, Math.round(width * 1.31), staves * 265 + 260)
       revision.current = ++generation
-      w.postMessage({revision:revision.current,mei:score.mei,measures:ids,width,height})
+      w.postMessage({revision:revision.current,mei:score.mei,measures:ids,width,height,
+        original:original && !!doc.querySelector('sb,pb:not(:first-child)')})
     }
     const resize = new ResizeObserver(() => {
       clearTimeout(timer)
@@ -206,10 +217,17 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     })
     resize.observe(view)
     if(!selected.current) view.scrollTop = 0
-    report('Đang nạp Verovio WASM và dàn trang…')
+    if(!view.querySelector('.engraving')) report('Đang nạp Verovio WASM và dàn trang…')
     paginate()
     return () => { resize.disconnect(); clearTimeout(timer); w.onmessage = null; w.onerror = null }
-  }, [score,clock,report])
+  }, [score,clock,report,original])
+
+  useEffect(()=>{
+    if(!range?.length) return
+    const marked=range.map(id=>document.getElementById(id))
+    marked.forEach(el=>el?.classList.add('edit-range'))
+    return ()=>marked.forEach(el=>el?.classList.remove('edit-range'))
+  },[range,svgs])
 
   useEffect(() => {
     if (!layout) return
@@ -337,10 +355,35 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
 
   const bpm = Math.round(score.timing.tempos[0].bpm)
   const study = score.id === 'study'
-  return <div className="viewport" ref={root} onClick={event => {
+  return <div className="viewport" ref={root}
+    onPointerDown={event=>{
+      suppress.current=false
+      if(!dragPitch || event.button!==0 || event.shiftKey) return
+      const el=(event.target as Element).closest('g.note')
+      if(el && !(event.target as Element).closest('g.syl'))
+        drag.current={id:el.id,y:event.clientY,delta:0,pointer:event.pointerId}
+    }}
+    onPointerMove={event=>{
+      const d=drag.current
+      if(!d || event.pointerId!==d.pointer || !(event.buttons&1)) return
+      const delta=Math.round((d.y-event.clientY)/9)
+      if(delta===d.delta) return
+      if(!suppress.current) event.currentTarget.setPointerCapture(d.pointer)
+      suppress.current=true
+      d.delta=delta
+      dragPitch?.(d.id,delta,false)
+    }}
+    onPointerCancel={()=>{drag.current=undefined}}
+    onPointerUp={event=>{
+      const d=drag.current
+      if(d && d.pointer===event.pointerId && suppress.current) dragPitch?.(d.id,d.delta,true)
+      drag.current=undefined
+    }}
+    onClick={event => {
     if(edit) {
+      if(suppress.current) return
       const el=(event.target as Element).closest('g.syl,g.note,g.rest,g.mRest,g.measure')
-      if(el) edit(el.id)
+      if(el) edit(el.id,event.shiftKey)
       return
     }
     const note = (event.target as Element).closest('g.note')
@@ -354,7 +397,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
         return <article key={i} data-page={i+1} className="paper">
           {!i && <div className="scoreHeading">
             <h1>{title}</h1>
-            <div><b>{study && 'Andante '}(♩ = {bpm})</b>
+            <div><b>{study && 'Andante '}{!printedTempo && '(♩ = '+bpm+')'}</b>
               <i>{composer || (study ? 'Piano solo' : score.meta.stems.length + ' bè')}</i></div>
           </div>}
           <div style={{aspectRatio:layout ? layout.width+'/'+layout.height : '1/1.31'}}>

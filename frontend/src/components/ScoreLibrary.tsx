@@ -20,7 +20,8 @@ const filters=['Tất cả','OMR','Ký pháp','Đã sửa','Bản cũ']
 const byFilter=(s:Saved,i:number)=>[true,s.source_type==='OMR',s.source_type!=='OMR',s.version>1,s.is_stale][i]
 const date=new Intl.DateTimeFormat('vi-VN',{dateStyle:'medium'})
 
-export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,rename}:{
+export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,rename,guard}:{
+  guard:(action:()=>void)=>void
   apiKey:string;id:string;pieces:Record<string,string>;visible:boolean;close:()=>void;choose:(id:string)=>void
   openSaved:(item?:Saved,formats?:ExportFormat[])=>void;rename:(title:string)=>void
 }) {
@@ -72,8 +73,8 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
     return ()=>{seq.current++}
   },[browsing,id,apiKey])
   function load(s:Saved) {
-    manage(false);close()
-    if(s.job_id!==id) openSaved(s,export_formats)
+    if(s.job_id===id) {manage(false);close();return}
+    guard(()=>{manage(false);close();openSaved(s,export_formats)})
   }
   async function save(s:Saved) {
     if(busy||!draft.trim()) return
@@ -179,7 +180,10 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
       <h2>{confirm.content.scope==='all'?'Xóa toàn bộ bộ đệm?':confirm.content.scope==='stale'?'Dọn bản cũ?':'Xóa bản nhạc?'}</h2>
       <p>{confirm.content.items.length===1?'“'+confirm.content.items[0].title+'”':confirm.content.items.length+' bài'} và mọi phiên bản đã sửa sẽ bị xóa vĩnh viễn. Tệp gốc trên máy vẫn được giữ.</p>
       <div className="row"><button disabled={busy} onClick={()=>ask(undefined)}>Hủy</button>
-        <button className="danger" disabled={busy} onClick={remove}>{busy?'Đang xóa…':'Xác nhận xóa'}</button></div>
+        <button className="danger" disabled={busy} onClick={()=>{
+          if(removal?.items.some(s=>s.job_id===id) || removal?.scope==='all') guard(remove)
+          else void remove()
+        }}>{busy?'Đang xóa…':'Xác nhận xóa'}</button></div>
     </AnimatedModal>}
   </>
 }

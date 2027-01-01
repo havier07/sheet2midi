@@ -3,8 +3,8 @@ import { AnimatedPopover, AnimatedModal } from './components/Motion'
 import { usePresence } from './components/usePresence'
 import { SelectDropdown } from './components/SelectDropdown'
 import { apiBase } from './apiBase.ts'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import HitlSplitEditor from './components/HitlSplitEditor'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import HitlSplitEditor, { DraftGuard, type Guard } from './components/HitlSplitEditor'
 import JobProgressPanel from "./components/JobProgressPanel"
 import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
 import { printScore } from './printScore'
@@ -58,6 +58,7 @@ function saveBlob(blob:Blob,name:string) {
 }
 
 function Library() {
+  const guard=useRef<Guard>(action=>action())
   const [id,setId] = useState('study')
   const [revision,bump]=useState(0)
   const [upload,showUpload]=useState<{files:File[];key:number}>()
@@ -72,14 +73,16 @@ function Library() {
   function read(file?:File) {
     if (file && accepts(file)) setGp(file)
   }
-  return <div onDragOver={e=>{
+  return <DraftGuard.Provider value={guard}><div onDragOver={e=>{
     if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true) }
   }} onDragLeave={e=>{if (!e.relatedTarget) setDrag(false)}} onDrop={e=>{
     e.preventDefault()
     setDrag(false)
     const files=Array.from(e.dataTransfer.files)
-    if(files.length===1 && accepts(files[0])) read(files[0])
-    else if(files.length) setUpload(files)
+    if(files.length) guard.current(()=>{
+      if(files.length===1 && accepts(files[0])) read(files[0])
+      else setUpload(files)
+    })
   }}>
     <input hidden type="file" accept={extensions} ref={input} onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/>
     {dropped.content && <div className="drop" {...dropped.props}>Thả bản nhạc hoặc các trang ảnh</div>}
@@ -98,7 +101,7 @@ function Library() {
         setId(s?.job_id??'')
       }} key={id+revision} select={setId}
         openJob={()=>setUpload([])} loaded={pieces[id]?undefined:loaded} openGp={()=>input.current?.click()}/>}
-  </div>
+  </div></DraftGuard.Provider>
 }
 
 type LibraryProps={apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:Loaded}
@@ -122,6 +125,7 @@ function Player({id,select,openGp,openJob,loaded,apiKey,openSaved}:LibraryProps 
 }
 
 function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}:LibraryProps & {score:Score}) {
+  const guard=useContext(DraftGuard)
   const [score,setScore]=useState(initial)
   const [editing,setEditing]=useState(false)
   const [saving,setSaving]=useState(false)
@@ -342,16 +346,16 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
           <FileMusic size={17}/><span>{title}</span><ChevronDown size={15}/>
         </button>
         {openSaved && <ScoreLibrary apiKey={apiKey} id={score.id} pieces={pieces} visible={panel==='pieces'}
-          choose={key=>{if(key!==score.id) setPendingPiece(key);open('')}}
+          guard={action=>guard.current(action)}
+          choose={key=>{if(key!==score.id) guard.current(()=>setPendingPiece(key));open('')}}
           close={()=>open('')} openSaved={openSaved} rename={rename}/>}
       </div>
-      <button className="openJob" title="Nhập bản nhạc" onClick={openJob}><FileUp/></button>
-      <button className="openGp" title="Mở hoặc thả tệp Guitar Pro" onClick={openGp}><Guitar/><span>Guitar Pro</span></button>
+      <button className="openJob" title="Nhập bản nhạc" onClick={()=>openJob && guard.current(openJob)}><FileUp/></button>
+      <button className="openGp" title="Mở hoặc thả tệp Guitar Pro" onClick={()=>openGp && guard.current(openGp)}><Guitar/><span>Guitar Pro</span></button>
       {loaded && !!score.meta.editor?.length && <button title="Sửa bản nhạc" className="editScore"
         aria-pressed={editing} disabled={saving || loading} onClick={()=>{
-          if(!editing) engine.pause()
-          else engine.stopPreview()
-          setEditing(!editing)
+          if(!editing) {engine.pause();setEditing(true)}
+          else guard.current(()=>{engine.stopPreview();setEditing(false)})
         }}><Pencil/><span>Sửa</span></button>}
       <div className="zoom">
         <button title="Thu nhỏ" disabled={zoom<=60} onClick={()=>setZoom(z=>Math.max(60,z-10))}><Minus/></button>
@@ -405,10 +409,11 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
       listen={value=>void engine.preview(value).catch(e=>setError('Không thể nghe thử · '+String(e)))}
       replace={async next=>{
         try {await engine.replaceScore(next)}
+        catch(e) {setError('Đã lưu bản nhạc. Không thể nạp âm thanh · '+String(e))}
         finally {setScore(next)}
       }}>
-      {(view,selection,edit)=><CleanSheetView score={view} title={title} composer={composer} clock={clock} zoom={zoom}
-        selection={selection} edit={edit} report={setSheet} pageChange={setPages}
+      {(view,controls)=><CleanSheetView score={view} title={title} composer={composer} clock={clock} zoom={zoom}
+        {...controls} report={setSheet} pageChange={setPages}
         pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
     </HitlSplitEditor> : <CleanSheetView score={score} title={title} composer={composer} clock={clock} zoom={zoom}
       report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>}

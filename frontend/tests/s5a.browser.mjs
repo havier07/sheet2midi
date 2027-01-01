@@ -56,7 +56,11 @@ try {
     })
   }
   async function patch(doEdit) {
-    const [response]=await Promise.all([result(),doEdit()])
+    const version=await editor.getAttribute('data-version')
+    await doEdit()
+    await editor.locator('[role=status]',{hasText:'Chưa lưu'}).waitFor()
+    assert.equal(await editor.getAttribute('data-version'),version)
+    const [response]=await Promise.all([result(),page.keyboard.press('Control+s')])
     const body=await response.json()
     assert.equal(response.status(),200,JSON.stringify(body.detail))
     await page.locator('.hitl[data-version="'+body.score_version+'"]').waitFor()
@@ -66,7 +70,12 @@ try {
     return body
   }
   await upload('g07.musicxml')
-  const changed=await patch(()=>page.keyboard.press('ArrowUp'))
+  const changed=await patch(async()=>{
+    await page.keyboard.press('ArrowUp')
+    await editor.locator('.edit-selected .accid use').waitFor()
+    await page.waitForTimeout(300)
+    assert.equal(await editor.getAttribute('data-version'),'1')
+  })
   assert.equal(changed.sync.events[0].pitch,61)
   assert.match(changed.mei,/accid="s"/)
   await editor.locator('.edit-selected .accid use').waitFor()
@@ -74,8 +83,8 @@ try {
   const time=await page.evaluate(()=>window.editTime)
   console.log('ArrowUp to SVG and audio (ms)',time)
   assert.equal(await editor.locator('.durations svg').count(),7)
-  assert.equal(await editor.locator('.accidentals button:disabled').count(),3)
-  assert.ok(await editor.getByLabel('Chấm dôi').isDisabled())
+  assert.equal(await editor.locator('.accidentals button:enabled').count(),3)
+  assert.ok(await editor.getByLabel('Chấm dôi').isEnabled())
   const undo=await patch(()=>page.keyboard.press('Control+z'))
   assert.equal(undo.sync.events[0].pitch,60)
   const redo=await patch(()=>page.keyboard.press('Control+Shift+z'))

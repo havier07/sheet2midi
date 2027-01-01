@@ -14,7 +14,7 @@ const cache = new Map<number,string>()
 let revision = 0
 let source = ''
 type Request = { revision: number; page: number } |
-  { revision: number; mei: string; width: number; height: number; measures: string[] }
+  { revision: number; mei: string; width: number; height: number; measures: string[]; original?:boolean }
 
 self.onmessage = async ({data}: MessageEvent<Request>) => {
   try {
@@ -24,7 +24,7 @@ self.onmessage = async ({data}: MessageEvent<Request>) => {
       cache.clear()
       tk.setOptions({pageWidth:data.width, pageHeight:data.height, pageMarginTop:40,
         pageMarginLeft:60,pageMarginRight:60,pageMarginBottom:55,
-        svgViewBox:true, header:'none', footer:'none', breaks:'auto',
+        svgViewBox:true, header:'none', footer:'none', breaks:data.original?'encoded':'auto',
         justifyVertically:false, spacingStaff:9, spacingSystem:13,
         minLastJustification:data.mei.includes('<syl ') ? 0 : .8,
         lyricTopMinMargin:4, lyricHeightFactor:1.35, lyricNoStartHyphen:true})

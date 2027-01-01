@@ -12,7 +12,7 @@ from time import monotonic
 from typing import Annotated, Literal
 from zipfile import BadZipFile
 
-from fastapi import APIRouter, Body, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from lxml import etree
 from pydantic import BaseModel, ConfigDict, Field
@@ -346,12 +346,26 @@ def revision_folder(job):
     return job.job_id if job.score_version == 1 else f"{job.job_id}/v{job.score_version}"
 
 
+class DraftReplay(BaseModel):
+    """Undo across a save boundary. IDs belong to this session's initial revision."""
+    model_config = ConfigDict(strict=True, extra="forbid")
+    base_version: int = Field(ge=1)
+    edits: list[Edit] = Field(max_length=4096)
+
+
 @router.patch("/{job_id}/score")
 async def edit_score(request: Request, job_id: str,
-                     changes: Annotated[list[Edit], Body(min_length=1, max_length=128)]):
+                     changes: Annotated[list[Edit], Field(min_length=1, max_length=4096)] | DraftReplay):
     state = request.app.state
     return await asyncio.get_running_loop().run_in_executor(
         state.editor, _edit_score, state, job_id, changes, request.headers.get("If-Match"))
+
+
+@router.post("/{job_id}/score/restore")
+async def restore_original(request: Request, job_id: str):
+    state = request.app.state
+    return await asyncio.get_running_loop().run_in_executor(
+        state.editor, _edit_score, state, job_id, None, request.headers.get("If-Match"))
 
 
 def _edit_score(state, job_id, changes, match):
@@ -361,23 +375,31 @@ def _edit_score(state, job_id, changes, match):
     version = job.score_version
     if job.status not in SUCCESS or match not in (str(version), f'"{version}"'):
         reject("E404", 409)
+    # v0 is the immutable import (public revision 1). Both stores publish
+    # every edit under v2, v3, ... and never overwrite the import artifacts.
+    folder = job_id if changes is None else revision_folder(job)
+    if isinstance(changes, DraftReplay):
+        if changes.base_version >= version:
+            reject("E404", 409)
+        folder = job_id if changes.base_version == 1 else f"{job_id}/v{changes.base_version}"
+        changes = changes.edits or None
     if state.config.app_mode == "cloud":
-        folder = revision_folder(job)
         source = state.storage._path(f"{folder}/edit.json").parent
         state.storage._path(f"{folder}/clean.mxl")
     else:
-        source = state.storage._path(revision_folder(job))
-    if not (source / "edit.json").is_file():
+        source = state.storage._path(folder)
+    if not (source / "edit.json").is_file() or not (source / "clean.mxl").is_file():
         raise HTTPException(410, "Nhập lại bản nhạc để mở trình sửa.")
     try:
         with TemporaryDirectory(dir=source if state.config.app_mode == 'cloud' else state.storage._path(job_id)) as folder:
             staged = Path(folder)
+            session_ids = []
             result = recompile(unpack_score(source / "clean.mxl"), source, staged,
-                               version + 1, changes)
+                               version + 1, changes, session_ids=session_ids)
             # One response, including the exact playback data of this commit.
             payload = dict(score_version=version + 1, sync=result.sync_map.model_dump(mode="json"),
                            mei=result.bridge.mei.decode("utf8"),
-                           timeline=result.timeline,
+                           timeline=result.timeline, session_ids=session_ids,
                            midi=base64.b64encode(result.midi).decode("ascii"))
             if not state.jobs.publish_score(job_id, version, staged):
                 reject("E404", 409)

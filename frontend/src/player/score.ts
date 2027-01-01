@@ -49,6 +49,14 @@ export interface SourceRegion {
   approximate?:boolean
 }
 export interface EditableEvent {
+  part_id?:string
+  staves?:number
+  meter_q?:string|null
+  chord_head?:string
+  step?:string|null
+  alter?:string
+  dynamic?:string|null
+  articulations?:string[]
   note_id:string
   mei_xml_id:string
   measure:string
