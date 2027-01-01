@@ -47,6 +47,7 @@ export interface Progress {
 }
 export interface JobOptions {
   directUpload?:boolean
+  page_range?:string
   idempotencyKey?:string
   manual_corners?:unknown
   compiler_options?:Record<string,unknown>
@@ -105,6 +106,7 @@ export class Sheet2MidiClient {
     else body.append('file',files)
     for(const key of ['manual_corners','compiler_options'] as const)
       if(options[key]!==undefined) body.append(key,JSON.stringify(options[key]))
+    if(options.page_range) body.append('page_range',options.page_range)
     if(options.webhook_url) body.append('webhook_url',options.webhook_url)
     const headers=options.idempotencyKey ? {'Idempotency-Key':options.idempotencyKey} : undefined
     return (await this.request('/api/v1/jobs',{method:'POST',body,headers,signal:options.signal})).json()

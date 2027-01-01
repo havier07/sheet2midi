@@ -1,18 +1,27 @@
-# Sheet2Midi · Kế hoạch v4.1
+# Sheet2Midi — Active Roadmap
 
-| Giai đoạn | Phạm vi | Điều kiện chuyển bước |
-| --- | --- | --- |
-| S0 | Khung Windows, cấu hình, hợp đồng dữ liệu, bảo mật, SQLite, quản lý tiến trình, Vite | Cài lõi, kiểm tra môi trường, pytest S0 và build frontend |
-| S1A | Nhập bản nhạc số, chuẩn hóa NFC, MusicXML 4.0, XSD offline, từ điển | ID ổn định, kiểm định XSD và trường độ hữu tỉ |
-| S1B | Verovio MEI 5.1 và cầu nối ID 10 trường | Khớp nốt, lời, khuông và trang kể cả voice 5 |
-| S1C | Timeline toàn bản, repeat, volta, pickup, tie, đa lời | Đúng thứ tự phát và các đoạn nối qua lần lặp |
-| S2A | Hiện thực hóa nhạc lý, kênh, pedal, grace, MPE | Kiểm tra Fraction, biên MIDI, đa khuông và bộ gõ |
-| S2B | Ghi và đọc SMF 1, compiler, stems, sync_map 2.1 | Sai lệch khứ hồi dưới 0,5 ms, cân bằng note-on/off và kiểm thử thuộc tính |
-| S3 | API job, giới hạn tải, worker spawn, SSE, SDK và trình phát web | Hủy, phát lại sự kiện, đồng bộ bản nhạc, piano roll và karaoke |
-| S4A | PDF, ảnh, tọa độ và tiền xử lý CV | Kiểm tra xoay, alpha, độ phân giải và định tuyến theo khuông |
-| S4B | Audiveris, HOMR cô lập, ghép trang | Giữ đúng movement, part, divisions và giới hạn thời gian |
-| S4C | OCR hai lượt và phân loại văn bản đa ngôn ngữ | Kiểm tra dấu, cụm ký tự, neo ngữ nghĩa và tọa độ |
-| S5A | HITL, VoiceTimeline, biên tập web và phiên bản | Xung đột trả 409, biên dịch lại dưới 500 ms |
-| S5B | Cloud tùy chọn, bảo vệ ngân sách, QA toàn tuyến | Kiểm tra local/cloud, 10 golden, 10 adversarial, property tests và benchmark |
+> **Baseline hiện tại:** `v4.5-omr-opt-complete` (`3519007`) — 529/529 pytest, 14/14 QA, 0 drift.  
+> **Lịch sử đã hoàn tất:** [Kế hoạch S0–S5B](docs/history/plan_archive_s0_s5b.md) · [Nhật ký S0–S5B](docs/history/status_archive_s0_s5b.md) · [OPT-1..OPT-3](docs/history/status_archive_opt1_opt3.md)
 
-Giữ các kiểm thử của giai đoạn trước ở mỗi bước. Đối chiếu 26 ràng buộc trong AGENTS.md trước khi chuyển giai đoạn.
+## Track 0 — Polish & Bugfix trước khi chuyển kiến trúc (`v4.6`)
+- [ ] **UI-1 (Studio Core & Pre-flight):** Gỡ 3-Strike Piano Roll (`>= 58–60 FPS`, hết nhảy đầu phát & rung playhead), Pan khung nốt, Toggle trượt mượt, Motion `@keyframes` thật cho mọi popover/modal, `ToggleSwitch`, Web Audio DSP 400% + Limiter/Bass/Reverb/Smart Beat, phím tắt YouTube (`0–9`, `±5s`), Pre-flight Import + `page_range` + Hover Marquee.
+- [ ] **UI-2 (HITL Studio Pro):** Gộp Ribbon Editor (nút nốt nhạc SVG, `♯/♭/♮`, `.`, Undo/Redo, nhảy thẳng tới ô cảnh báo OMR), Audible Preview, đồng bộ cuộn hai bên, Spotlight Ảnh nguồn + Resizable Split Pane.
+- [ ] **OPT-5.1 (Vá 5 lỗi thật trên *Waiting For Love*):** 12/12 mũi tên arpeggio trên SVG, gộp 1 hàng gạch đứt `(cresc.)` M75, hết đè pedal M100/M102 & ranh giới ô, M176 đủ 8 tie / 0 slur thừa, khôi phục nốt `D3` phách 4.5 M174.
+
+## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)
+- [ ] **M0:** Kiểm toán đồ thị ONNX của HOMR (KV-Cache / INT8) & chốt bảng 64 nhãn `s2m-symnet`.
+- [ ] **M1:** Lượng tử hóa INT8 + KV-Cache Decoder, bật DirectML Disk Shader Cache cho SegNet, Adaptive Hardware Scheduler cho máy 8 GB RAM (`Noir.pdf` ấm `< 45s`, 0 hồi quy độ chính xác).
+- [ ] **M2:** Colab Training Forge sinh ~80k mẫu đa font SMuFL (`Bravura`, `Leland`, `Petaluma`, `Maestro`, `Gonville`) + hard negatives.
+- [ ] **M3:** Huấn luyện & lượng tử hóa `s2m-symnet.onnx` (~2–4 MB INT8, `< 40 ms/trang`, Macro-F1 `>= 98.5%`).
+- [ ] **M4:** Tích hợp Hybrid CV + `s2m-symnet` vào pipeline, khóa `models/manifest.json` (`SHA-256`).
+
+## Track B — Client-First Architecture & IP Protection (`v5.0-GA`, $0/tháng)
+- [ ] **C0:** Chuẩn bị Rust + `wasm-pack` + `tauri-cli v2`, mở nhánh `v5-client-first`, giữ bản Python `v4.8` làm Reference Oracle đối chiếu parity.
+- [ ] **P0:** Cargo Workspace 6 crate + `ExecutionBridge` thống nhất (Web WASM / Tauri IPC).
+- [ ] **P1:** Port `s2m-symbolic` sang Rust (`Ratio<i64>`, SMF, MEI Bridge, HITL `< 20ms`, đầy đủ bản vá OPT-1..5.1).
+- [ ] **P2:** Port `s2m-cv` (SIMD/Rayon, `< 150ms/trang`) & `s2m-text` (5-Zone, Metronome Fusion, NFC).
+- [ ] **P3:** Port `s2m-omr` (`ort` DirectML/WebGPU + `s2m-symnet`, `stitcher.rs`, PDFium/`pdf.js`) & `s2m-wasm`.
+- [ ] **P4:** Web PWA 5 luồng + OPFS Model Manager + Verovio WASM động (LGPL) + Cloudflare Pages COOP/COEP.
+- [ ] **P5:** Tauri v2 Desktop (`< 15–20 MB`, RAM nhàn rỗi `< 90 MB`, Disk Shader Cache, External Tool Bridge cho Audiveris/MuseScore).
+- [ ] **P6:** Bảo mật 5 tầng (`s2m-license` Ed25519, `.s2mbin` AES-256-GCM in-memory + `zeroize`, binary hardening, `edge-gate/` Cloudflare Workers Free).
+- [ ] **P7:** 10 Ca Test "Ác mộng", `docs/BENCHMARKS.md`, rà soát giấy phép Third-Party, phát hành `v5.0-GA`.

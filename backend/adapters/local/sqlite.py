@@ -42,14 +42,25 @@ class SQLiteJobStore(_Database):
             content_hash TEXT PRIMARY KEY, job_id TEXT UNIQUE NOT NULL
             REFERENCES jobs(job_id) ON DELETE CASCADE
         )""",
+        """CREATE TABLE IF NOT EXISTS upload_cache (
+            lookup TEXT PRIMARY KEY, content_hash TEXT REFERENCES job_cache(content_hash)
+            ON DELETE CASCADE
+        )""",
         """CREATE TABLE IF NOT EXISTS request_keys (
             key TEXT PRIMARY KEY, content_hash TEXT REFERENCES job_cache(content_hash)
             ON DELETE CASCADE
         )""",
     )
 
+    def cached_upload(self, lookup):
+        with self._connection() as db:
+            return bool(db.execute(
+                "SELECT 1 FROM upload_cache JOIN job_cache USING(content_hash) JOIN jobs USING(job_id) "
+                "WHERE lookup=? AND status IN (?,?)",
+                (lookup, JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_WARNINGS)).fetchone())
+
     def create_or_get(self, content_hash: str, key: str | None = None, *,
-                      original_filename="") -> tuple[Job, bool]:
+                      original_filename="", upload_lookup=None) -> tuple[Job, bool]:
         with self._connection(write=True) as db:
             if key:
                 prior = db.execute("SELECT content_hash FROM request_keys WHERE key=?", (key,)).fetchone()
@@ -60,6 +71,8 @@ class SQLiteJobStore(_Database):
                 (content_hash,),
             ).fetchone()
             if row:
+                if upload_lookup:
+                    db.execute("INSERT OR REPLACE INTO upload_cache VALUES (?, ?)", (upload_lookup, content_hash))
                 if key:
                     db.execute("INSERT OR IGNORE INTO request_keys VALUES (?, ?)", (key, content_hash))
                 return Job.model_validate_json(row[0]), False
@@ -68,6 +81,8 @@ class SQLiteJobStore(_Database):
             db.execute("INSERT INTO jobs VALUES (?, ?, ?)",
                        (job.job_id, job.status, job.model_dump_json()))
             db.execute("INSERT INTO job_cache VALUES (?, ?)", (content_hash, job.job_id))
+            if upload_lookup:
+                db.execute("INSERT OR REPLACE INTO upload_cache VALUES (?, ?)", (upload_lookup, content_hash))
             if key:
                 db.execute("INSERT INTO request_keys VALUES (?, ?)", (key, content_hash))
             return job, True

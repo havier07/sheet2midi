@@ -62,6 +62,7 @@ export class AudioClockMaster {
   readonly positions = new Map<string, number[]>()
   readonly notes: Cursor
   private readonly lyrics: Cursor
+  timestamp=0
   private previous = -Infinity
   private raf = 0
   private changed = false
@@ -143,13 +144,14 @@ export class AudioClockMaster {
     this.previous = t
     if (this.changed) {
       this.changed = false
-      this.listeners.forEach(fn => fn())
+      queueMicrotask(()=>this.listeners.forEach(fn => fn()))
     }
   }
-  run(read: () => {ms: number; ctx?: AudioContext; playing: boolean}, paint: (ms: number, now: number) => void) {
+  run(read: () => {ms: number; ctx?: AudioContext; playing: boolean; floor?: number}, paint: (ms: number, now: number) => void) {
     const tick = (now: number, reset = false) => {
-      const {ms, ctx, playing} = read()
-      const t = ctx && playing ? compensated(ms, ctx, this.offset) : ms
+      this.timestamp=now
+      const {ms, ctx, playing, floor} = read()
+      const t = ctx && playing ? Math.max(floor??-Infinity,compensated(ms, ctx, this.offset)) : ms
       this.update(t, reset)
       paint(t, now)
     }

@@ -42,6 +42,21 @@ def fail_job(jobs, settings, jid, error, **timing):
     return terminal(jobs, jid, Status.FAILED, error, **timing)
 
 
+def select_pdf_pages(data, indices):
+    # PDFium stays in the isolated worker, including direct uploads from R2.
+    from io import BytesIO
+
+    import pypdfium2 as pdf
+
+    with closing(pdf.PdfDocument(data)) as src, closing(pdf.PdfDocument.new()) as dest:
+        if indices[-1] >= len(src):
+            raise ValueError("E105")
+        dest.import_pages(src, pages=indices)
+        stream = BytesIO()
+        dest.save(stream)
+        return stream.getvalue()
+
+
 def _page_count(kind, pages, limit):
     if kind != "pdf":
         return len(pages) if kind in IMAGES else 0
@@ -193,6 +208,11 @@ def run_job(jobs, settings, jid, pages, kind, corners, options, *, gpu=None, sto
             return fail_job(jobs, settings, jid, error, **(eta.snapshot() if eta else {}))
 
     try:
+        if "_pdf_indices" in options:
+            if kind != "pdf":
+                raise ValueError("E106")
+            options = dict(options)
+            pages = [select_pdf_pages(pages[0], options.pop("_pdf_indices"))]
         count = _page_count(kind, pages, settings.max_pages_per_job)
         eta = EtaEstimator(settings.storage_root, source=kind, page_count=count,
                            cpu_timeout=settings.omr_timeout_cpu_sec)

@@ -1,3 +1,4 @@
+import { SelectDropdown } from './SelectDropdown'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Pause, Play, Square } from 'lucide-react'
 import type { AlphaTabApi } from '@coderline/alphatab'
@@ -41,12 +42,12 @@ export default function GuitarProViewer({file,close}:{file:File;close:()=>void})
     <header>
       <button onClick={close} title="Về phòng nhạc"><ArrowLeft/>Sheet2Midi</button>
       <strong>{file.name.normalize('NFC')}</strong>
-      {tracks.length>1 && <select aria-label="Bè Guitar Pro" value={index} onChange={e=>{
+      {tracks.length>1 && <SelectDropdown aria-label="Bè Guitar Pro" value={index} onChange={e=>{
         const next=+e.target.value
         select(next)
         const player=api.current!
         player.renderTracks([player.score!.tracks[next]])
-      }}>{tracks.map((name,i)=><option key={i} value={i}>{name || i+1}</option>)}</select>}
+      }}>{tracks.map((name,i)=><option key={i} value={i}>{name || i+1}</option>)}</SelectDropdown>}
     </header>
     <div className="tabScroll"><div ref={root}/></div>
     {error && <div className="status" role="alert">{error}</div>}

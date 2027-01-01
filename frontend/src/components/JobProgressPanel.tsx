@@ -1,3 +1,5 @@
+import { cacheCheck, importPreflight, type ImportConfig, type Preflight } from '../utils/importPreflight'
+import { AnimatedModal } from './Motion'
 import { apiBase } from '../apiBase.ts'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, FileUp, GripVertical, X } from 'lucide-react'
@@ -8,6 +10,7 @@ const steps=['Nhập tệp','Sơ xử lý','Nhận dạng','Ghép lời','Kiểm
 const stages=['INGESTION','PREPROCESSING','OMR_RECOGNITION','TEXT_AND_MERGE','SANITIZATION','COMPILATION']
 
 type Props={
+  motion:React.HTMLAttributes<HTMLDialogElement>
   initial:File[]
   apiKey:string
   close:()=>void
@@ -88,10 +91,42 @@ function Diagnostic({detail}:{detail:JobDiagnostic}) {
   </div>
 }
 
-export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
+export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Props) {
   const [files,setFiles]=useState(initial)
   const [key,setKey]=useState(apiKey)
   const [busy,setBusy]=useState(false)
+  const [range,setRange]=useState('')
+  const [config,setConfig]=useState<ImportConfig|null>()
+  const [probe,setProbe]=useState<{files:File[];range:string;result:Preflight}>()
+  const [hit,setHit]=useState(false)
+  const result=probe?.files===files && probe.range===range ? probe.result : undefined
+  const showRange=probe?.files===files && probe.result.pdf
+  useEffect(()=>{
+    const controller=new AbortController()
+    fetch(apiBase+'/api/health',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(950)])})
+      .then(r=>r.json()).then(data=>setConfig(data.limits && data.eta?data:null))
+      .catch(()=>{if(!controller.signal.aborted) setConfig(null)})
+    return ()=>controller.abort()
+  },[])
+  useEffect(()=>{
+    if(!files.length || config===undefined) return
+    const controller=new AbortController()
+    const {signal}=controller
+    importPreflight(files,config??undefined,range,signal).then(result=>{
+      if(!signal.aborted) setProbe({files,range,result})
+    }).catch(()=>{if(!signal.aborted) setError('Không đọc được tệp. Hãy chọn lại.')})
+    return ()=>controller.abort()
+  },[files,config,range])
+  useEffect(()=>{
+    setHit(false)
+    if(!result || result.blockingErrors.length || busy || !config || !crypto.subtle) return
+    const controller=new AbortController()
+    const timer=setTimeout(()=>{
+      cacheCheck(files,result.pdf?range:'',apiBase,key,controller.signal)
+        .then(v=>{if(!controller.signal.aborted) setHit(!!v)}).catch(()=>{})
+    },60)
+    return ()=>{clearTimeout(timer);controller.abort()}
+  },[files,key,range,result,busy,config])
   const [job,setJob]=useState('')
   const [log,setLog]=useState<Progress[]>([])
   const [error,setError]=useState('')
@@ -99,7 +134,6 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
   const [cache,setCache]=useState(false)
   const input=useRef<HTMLInputElement>(null)
   const history=useRef<HTMLDivElement>(null)
-  const dialog=useRef<HTMLDialogElement>(null)
   const cleanup=useRef(()=>{})
   const current=log.at(-1)
   useEffect(()=>{
@@ -107,22 +141,13 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
   },[log.length])
   const step=current?.status.startsWith('completed')?6:stages.indexOf(
     log.filter(e=>e.status==='running').at(-1)?.stage??'')
-  useEffect(()=>{
-    const modal=dialog.current!
-    modal.showModal()
-    return ()=>{cleanup.current();modal.close()}
-  },[])
+  useEffect(()=>()=>cleanup.current(),[])
   function dismiss() {
-    const modal=dialog.current
-    if (!modal || busy) return
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return close()
-    modal.inert=true
-    modal.animate([{opacity:1},{opacity:0,transform:'translateY(6px) scale(.985)'}],
-      {duration:120,easing:'ease-in',fill:'forwards'}).onfinish=close
+    if(!busy) close()
   }
   function choose(list:FileList|null) {
     if(list?.length && !busy) {
-      setFiles(Array.from(list));setError('');setDiagnostic(undefined);setLog([]);setCache(false)
+      setRange('');setFiles(Array.from(list));setError('');setDiagnostic(undefined);setLog([]);setCache(false)
     }
   }
   function move(from:number,to:number) {
@@ -132,6 +157,7 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
     setFiles(next)
   }
   async function start() {
+    if(!result || result.blockingErrors.length || busy) return
     cleanup.current()
     setBusy(true);setError('');setDiagnostic(undefined);setLog([]);setCache(false);setJob('')
     const client=new Sheet2MidiClient(apiBase,key)
@@ -161,7 +187,7 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
       const large=files.reduce((size,file)=>size+file.size,0)>=4*1024*1024
       const directUpload=large && !!crypto.subtle &&
         (await (await fetch(apiBase+'/api/health',{signal,cache:'no-store'})).json()).mode==='cloud'
-      const info=await client.submitJob(files.length===1?files[0]:files,{signal,directUpload})
+      const info=await client.submitJob(files.length===1?files[0]:files,{signal,directUpload,page_range:result.pdf?range.trim():undefined})
       if(controller.signal.aborted) return
       // Multiple tabs can join a single queued or running job. Keep the
       // countdown visible until the shared result actually exists.
@@ -192,7 +218,7 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
       },fail)
     } catch(e) {fail(e as Error)}
   }
-  return <dialog ref={dialog} className="jobPanel" aria-label="Nhập bản nhạc"
+  return <AnimatedModal {...motion} className="jobPanel" aria-label="Nhập bản nhạc"
     onCancel={e=>{e.preventDefault();dismiss()}}
     onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
     onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files)}}>
@@ -207,17 +233,35 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
         const from=e.dataTransfer.getData('text/page')
         if(from!=='') {e.stopPropagation();e.preventDefault();move(+from,i)}
       }}>
-      {files.length>1 && <GripVertical/>}{i+1}. <span>{file.name}</span>
+      {files.length>1 && <GripVertical/>}{i+1}. <span className="filename" onPointerEnter={e=>{
+        const el=e.currentTarget
+        const distance=el.scrollWidth-el.clientWidth
+        if(distance>0) {
+          el.style.setProperty('--travel',-distance+'px')
+          el.style.setProperty('--duration',Math.max(1.2,distance/60)+'s')
+          el.classList.add('overflow')
+        }
+      }} onPointerLeave={e=>e.currentTarget.classList.remove('overflow')}>
+        <i>{file.name.normalize('NFC')}</i></span>
+      <small>{file.size<1048576?Math.ceil(file.size/1024)+' KB':(file.size/1048576).toFixed(1)+' MB'}</small>
       {files.length>1 && <>
         <button title="Đưa lên" disabled={busy||!i} onClick={()=>move(i,i-1)}><ArrowUp/></button>
         <button title="Đưa xuống" disabled={busy||i===files.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></button>
       </>}
+      {!busy && <button title="Xóa tệp" onClick={()=>{setRange('');setFiles(files.filter((_,j)=>j!==i))}}><X/></button>}
     </li>)}</ol>}
+    {!busy && result && <div className="preflight" aria-live="polite">
+      {result.selected!=null && <strong>{result.selected} trang · </strong>}
+      {hit?'Đã có trong bộ nhớ đệm':result.eta && <>Dự kiến {duration(result.eta[0])} – {duration(result.eta[1])}
+        {result.pdf && !result.selected?' / trang':''}</>}
+      {result.blockingErrors.map(text=><div role="alert" key={text}>{text}</div>)}
+      {result.warnings.map(text=><div className="warning" key={text}>{text}</div>)}
+    </div>}
     {!busy && <small>Hỗ trợ MIDI (.mid, .midi), MusicXML, MXL, MEI, ABC, Kern, MuseScore, PDF và ảnh. Kéo ảnh để sắp xếp thứ tự trang.</small>}
     {(busy||log.length>0) && <>
       <div className="row"><strong>{cache?'Đã có trong bộ nhớ đệm':'Tiến trình'}</strong>
         <b>{current?.progress??0}%</b></div>
-      <div className="jobTrack"><div style={{width:(current?.progress??0)+'%'}}/></div>
+      <div className="jobTrack"><div style={{transform:'scaleX('+((current?.progress??0)/100)+')'}}/></div>
       <div className="jobSteps">{steps.map((name,i)=><span key={name} aria-current={i<=step}>{name}</span>)}</div>
       {current && !cache && <Timing event={current}/>}
       {!current && busy && <p>{job?'Đang chờ lượt xử lý…':'Đang tải tệp…'}</p>}
@@ -225,12 +269,17 @@ export default function JobProgressPanel({initial,apiKey,close,ready}:Props) {
     </>}
     {diagnostic && <Diagnostic detail={diagnostic}/>}
     {error && <p role="alert">{error}</p>}
-    <div className="row">
+    {!busy && <details className="advanced">
+      <summary>Tùy chọn nâng cao</summary>
       <input type="password" placeholder="Khóa API (nếu có)" aria-label="Khóa API"
         disabled={busy} value={key} onChange={e=>setKey(e.target.value)}/>
+      {showRange && <input aria-label="Khoảng trang PDF" placeholder="Khoảng trang PDF · 1,3-6"
+        maxLength={1024} value={range} onChange={e=>setRange(e.target.value)}/>}
+    </details>}
+    <div className="row submit">
       {busy?<button disabled={!job} onClick={()=>void new Sheet2MidiClient(apiBase,key).cancelJob(job)
         .catch(e=>setError(e.message))}>Hủy</button>:
-        <button className="convert" disabled={!files.length} onClick={start}>Chuyển đổi</button>}
+        <button className="convert" disabled={!files.length || !result || !!result.blockingErrors.length} onClick={start}>Chuyển đổi</button>}
     </div>
-  </dialog>
+  </AnimatedModal>
 }

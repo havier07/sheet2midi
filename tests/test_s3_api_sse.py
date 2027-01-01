@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import json
 from pathlib import Path
@@ -37,6 +38,14 @@ def read(response):
 
 def test_upload_replay_and_cache(client):
     assert client.post(BASE, files=UPLOAD).status_code == 401
+    health = client.get("/api/health").json()
+    assert health["limits"]["max_pages"] == health["limits"]["max_images"] == 2
+    assert health["limits"]["max_upload_bytes"] == 1024**2
+    assert health["eta"]["pdf"] > health["eta"]["symbolic"] > 0
+    probe = "/api/jobs/cache-check?content_hash=" + hashlib.sha256(MXL).hexdigest()
+    assert client.get(probe).status_code == 401
+    assert client.get(probe + "!", headers=KEY).status_code == 400
+    assert client.get(probe, headers=KEY).json() == {"cache_hit": False}
     headers = {**KEY, "Idempotency-Key": "example"}
     result = client.post(BASE, files=UPLOAD, headers=headers)
     assert result.status_code == 202, result.text
@@ -50,6 +59,8 @@ def test_upload_replay_and_cache(client):
         "INGESTION", "PREPROCESSING", "OMR_RECOGNITION", "TEXT_AND_MERGE",
         "SANITIZATION", "COMPILATION", "COMPLETED"], events
     assert [e["progress"] for e in events] == [0, 15, 35, 55, 70, 85, 100]
+    assert client.get(probe, headers=KEY).json() == {"cache_hit": True}
+    assert not client.get(probe + "&page_range=1", headers=KEY).json()["cache_hit"]
     for header in (headers, KEY):
         cached = client.post(BASE, files=UPLOAD, headers=header).json()
         assert cached["cache_hit"] and cached["job_id"] == info["job_id"]
@@ -141,3 +152,18 @@ def test_recovery_and_expiry(client):
     state.jobs.set_status(done.job_id, JobStatus.COMPLETED)
     state.jobs.invalidate_missing(state.storage.root)
     assert state.jobs.create_or_get(done.content_hash)[1]
+
+
+def test_page_range_multipart_and_dedup(client, monkeypatch):
+    submitted = []
+    monkeypatch.setattr(main.app.state.pool, "submit", lambda *args: submitted.append(args))
+    files = {"file": ("sheet.pdf", b"%PDF-1.7")}
+    for value, status in [("1-3", 413), ("0", 400), ("2-1", 400), ("1,1", 400)]:
+        response = client.post(BASE, files=files, headers=KEY, data={"page_range": value})
+        assert response.status_code == status
+    assert client.post(BASE, files=UPLOAD, headers=KEY, data={"page_range": "1"}).status_code == 400
+    for value in ("1,3", "1, 3", "1-2", ""):
+        response = client.post(BASE, files=files, headers=KEY, data={"page_range": value})
+        assert response.status_code == 202
+        assert response.json()["cache_hit"] == (value == "1, 3")
+    assert [args[-1].get("_pdf_indices") for args in submitted] == [[0, 2], [0, 1], None]

@@ -38,6 +38,7 @@ try {
   async function upload(name) {
     await page.locator('.openJob').click()
     const dialog=page.locator('.jobPanel')
+    await dialog.locator('.advanced summary').click()
     await dialog.locator('input[type=password]').fill(process.env.S5A_KEY??'')
     await dialog.locator('input[type=file]').setInputFiles({name,mimeType:name.endsWith('png')?'image/png':'application/xml',
       buffer:readFileSync('../tests/'+(name.endsWith('png')?'omr/':'golden/')+name)})

@@ -1,14 +1,15 @@
+import { createProcessing, type AudioSettings } from '../audio/processing'
 import type { Sequencer, WorkletSynthesizer } from 'spessasynth_lib'
 import processor from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
 import { clamp, upper, type Score, type Beat } from './score'
 import { localFont, type SoundFontProvider } from './SoundFontProvider'
 
-export interface Mix {
+export interface Mix extends AudioSettings {
   muted: Set<number>
   solo: Set<number>
   transpose: number
   speed: number
-  volume: number
+  subdivision:boolean
   metronome: boolean
   count: number
   loop: boolean
@@ -20,6 +21,15 @@ export class SpessaEngine {
   private ctx?: AudioContext
   private synth?: WorkletSynthesizer
   private output?: GainNode
+  private dsp?:ReturnType<typeof createProcessing>
+  private anchor?:{time:number;ms:number}
+  transportRevision=0
+  private startFloor?:number
+  private startClock() {
+    this.transportRevision++
+    this.startFloor=this.position
+    this.anchor={time:this.ctx!.currentTime,ms:this.position}
+  }
   private meter?: AnalyserNode
   private samples = new Float32Array(512)
   level() {
@@ -47,7 +57,7 @@ export class SpessaEngine {
   constructor(public score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
     this.ctx=unlocked
     this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:1.8,
-      metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
+      preset:"standard",reverb:0,bassBoost:false,subdivision:false,metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
   }
   get counting() { return !!this.countUntil }
   get start() { return this.mix.loop ? this.score.timing.bars[this.mix.a].ms : 0 }
@@ -67,6 +77,7 @@ export class SpessaEngine {
     await Promise.all([resume, this.loading])
     if (this.disposed || request!==this.playRequest) return
     if (this.position >= this.score.timing.duration) this.position = this.start
+    if(ctx.state!=="running") throw new Error("AudioContext chưa chạy")
     this.playing = true
     const {count, speed, a, loop} = this.mix
     if (count && this.position === this.start) {
@@ -88,18 +99,12 @@ export class SpessaEngine {
     this.core = core
     if (this.disposed) return
     const synth = this.synth = new WorkletSynthesizer(ctx)
-    this.output = ctx.createGain()
-    this.output.gain.value = this.mix.volume
+    this.dsp=createProcessing(ctx,this.mix)
+    this.output=this.dsp.input
     synth.connect(this.output)
-    const limiter = ctx.createDynamicsCompressor()
-    limiter.threshold.value = -3
-    limiter.knee.value = 0
-    limiter.ratio.value = 20
-    limiter.attack.value = .001
-    limiter.release.value = .08
     this.meter = ctx.createAnalyser()
     this.meter.fftSize = this.samples.length
-    this.output.connect(limiter).connect(this.meter).connect(ctx.destination)
+    this.dsp.output.connect(this.meter).connect(ctx.destination)
     await Promise.all([synth.isReady, synth.soundBankManager.addSoundBank(bank.slice(0), 'local')])
     if (this.disposed) return
     const seq = this.seq = new Sequencer(synth, {skipToFirstNoteOn:false})
@@ -172,7 +177,7 @@ export class SpessaEngine {
         seq.loopCount = loop ? Infinity : 0
         this.applyMix()
         seq.currentTime = this.position / 1000
-        if (this.playing && !this.counting) seq.play()
+        if (this.playing && !this.counting) { this.startClock(); seq.play() }
         resolve()
       })
       seq.loadNewSongList([midi])
@@ -183,15 +188,16 @@ export class SpessaEngine {
     this.countUntil = 0
     this.last = -Infinity
     this.seq!.currentTime = this.position / 1000
+    this.startClock()
     this.seq!.play()
     this.notify()
   }
-  private click(at: number, accent: boolean) {
+  private click(at: number, accent: boolean, sub=false) {
     const ctx = this.ctx!
     const oscillator = ctx.createOscillator()
     const gain = ctx.createGain()
-    oscillator.frequency.value = accent ? 1540 : 980
-    gain.gain.setValueAtTime(accent ? .22 : .13, at)
+    oscillator.frequency.value = accent ? 1540 : sub ? 680 : 980
+    gain.gain.setValueAtTime(accent ? .22 : sub ? .065 : .13, at)
     gain.gain.exponentialRampToValueAtTime(.0001, at + .047)
     oscillator.connect(gain).connect(this.output!)
     this.clicks.add(oscillator)
@@ -213,7 +219,7 @@ export class SpessaEngine {
     while (this.clickIndex < beats.length) {
       const b = beats[this.clickIndex]
       if (b.ms >= limit || b.ms > ms + 100 * this.mix.speed) break
-      this.click(ctx.currentTime + Math.max(0, b.ms - ms) / (1000 * this.mix.speed), b.accent)
+      this.click(ctx.currentTime + Math.max(0, b.ms - ms) / (1000 * this.mix.speed), b.accent,b.subdivision)
       this.clickIndex++
     }
   }
@@ -224,10 +230,22 @@ export class SpessaEngine {
       if (this.counting) ms = Math.min(0,(ctx.currentTime - this.countUntil) * 1000 * this.mix.speed)
       else {
         ms = this.seq!.currentTime * 1000
-        if (this.mix.metronome) this.schedule(ms, this.score.timing.beats, ctx)
+        // A seek posts to the worklet. Its previous position is still readable
+        // until the first matching audio block comes back.
+        if(this.anchor) {
+          const elapsed=(ctx.currentTime-this.anchor.time)*1000
+          const expected=this.anchor.ms+elapsed*this.mix.speed
+          if(elapsed>0 && Math.abs(ms-expected)<20*this.mix.speed) this.anchor=undefined
+          else if(elapsed<250) ms=expected
+          else this.anchor=undefined
+        }
+        if (this.mix.metronome) this.schedule(ms, this.mix.subdivision ?
+          this.score.timing.subdivided : this.score.timing.beats, ctx)
       }
     }
-    return {ctx, ms, playing:this.playing}
+    const floor=this.playing && !this.counting ? this.startFloor : undefined
+    if(floor!==undefined && ms-floor>500) this.startFloor=undefined
+    return {ctx, ms, playing:this.playing, floor}
   }
   pause() {
     this.playRequest++
@@ -246,6 +264,7 @@ export class SpessaEngine {
     if (this.seq) {
       this.synth!.stopAll()
       this.seq.currentTime = this.position / 1000
+      if(this.playing) this.startClock()
       if (wasCounting && this.playing) this.seq.play()
     }
     this.notify()
@@ -254,7 +273,7 @@ export class SpessaEngine {
     const old = this.mix
     this.mix = {...old,...changes}
     this.mix.speed = clamp(this.mix.speed,.25,2)
-    this.mix.volume = clamp(this.mix.volume,0,2.5)
+    this.mix.volume = clamp(this.mix.volume,0,4)
     this.mix.transpose = clamp(Math.round(this.mix.transpose),-12,12)
     if (old.loop !== this.mix.loop || (this.mix.loop && (old.a !== this.mix.a || old.b !== this.mix.b))) {
       if (this.counting) this.pause()
@@ -266,15 +285,15 @@ export class SpessaEngine {
         void this.loadSong()
       }
     } else {
-      if (!this.counting && (old.speed !== this.mix.speed || old.metronome !== this.mix.metronome)) this.cancelClicks()
+      if (!this.counting && (old.speed !== this.mix.speed || old.metronome !== this.mix.metronome || old.subdivision!==this.mix.subdivision)) this.cancelClicks()
       this.applyMix()
     }
     this.notify()
   }
   private applyMix() {
     if (!this.synth || !this.seq) return
-    const {muted,solo,transpose,speed,volume} = this.mix
-    this.output!.gain.setTargetAtTime(volume, this.ctx!.currentTime,.01)
+    const {muted,solo,transpose,speed} = this.mix
+    this.dsp!.update(this.mix)
     if (this.seq.playbackRate !== speed) this.seq.playbackRate = speed
     for (const {channel} of this.score.tracks) {
       const ch = this.synth.midiChannels[channel]

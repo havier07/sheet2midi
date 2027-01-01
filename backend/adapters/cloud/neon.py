@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS s2m_jobs (
     jid text PRIMARY KEY, digest text UNIQUE, payload text NOT NULL,
     updated_at timestamptz NOT NULL, seq bigint NOT NULL DEFAULT 0, latest text
 );
+CREATE TABLE IF NOT EXISTS s2m_uploads (
+    lookup text PRIMARY KEY, jid text NOT NULL REFERENCES s2m_jobs ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS s2m_keys (
     key text PRIMARY KEY, jid text NOT NULL REFERENCES s2m_jobs ON DELETE CASCADE
 );
@@ -72,7 +75,17 @@ class NeonJobStore:
                     await asyncio.sleep(.15)
         return self.portal.call(transaction)
 
-    def create_or_get(self, content_hash: str, key=None, *, original_filename="") -> tuple[Job, bool]:
+    def cached_upload(self, lookup):
+        raw = self._run(lambda db: db.fetchval(
+            "SELECT payload FROM s2m_uploads JOIN s2m_jobs USING(jid) "
+            "WHERE lookup=$1 AND digest IS NOT NULL", lookup))
+        if not raw:
+            return False
+        job = Job.model_validate_json(raw)
+        return (job.status in (JobStatus.COMPLETED, JobStatus.COMPLETED_WITH_WARNINGS)
+                and (datetime.now(UTC) - job.updated_at).total_seconds() < self.ttl)
+
+    def create_or_get(self, content_hash: str, key=None, *, original_filename="", upload_lookup=None) -> tuple[Job, bool]:
         async def create(db):
             # Transaction-scoped locks also work with the Neon pooled endpoint.
             if key:
@@ -94,6 +107,9 @@ class NeonJobStore:
                           updated_at=datetime.now(UTC))
                 await db.execute("INSERT INTO s2m_jobs(jid,digest,payload,updated_at) VALUES($1,$2,$3,$4)",
                                  job.job_id, content_hash, job.model_dump_json(), job.updated_at)
+            if upload_lookup:
+                await db.execute("INSERT INTO s2m_uploads VALUES($1,$2) ON CONFLICT(lookup) "
+                                 "DO UPDATE SET jid=excluded.jid", upload_lookup, job.job_id)
             if key:
                 await db.execute("INSERT INTO s2m_keys VALUES($1,$2) ON CONFLICT DO NOTHING", key, job.job_id)
             return job, not raw

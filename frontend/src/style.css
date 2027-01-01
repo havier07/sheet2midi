@@ -28,13 +28,13 @@
 * {box-sizing:border-box}
 body,h1,h2 {margin:0}
 main {height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-header,footer,.row,.channel,.controls,.tools,.scrubber,.brand,.right,.zoom,.speed,.counter,.row span,.row label,.status {
+header,footer,.row,.channel,.controls,.tools,.scrubber,.brand,.right,.zoom,.speed,.counter,.row span,.row label,.status>.surface {
   display:flex;align-items:center;gap:10px;
 }
 button,select,a {
   font:inherit;color:inherit;cursor:pointer;border:none;background:transparent;
   border-radius:7px;min-height:34px;min-width:34px;display:inline-flex;align-items:center;
-  justify-content:center;gap:9px;padding:0 8px;transition:background .14s,color .14s;
+  justify-content:center;gap:9px;padding:0 8px;
 }
 button:disabled,select:disabled {opacity:.46;cursor:default}
 button:hover:not(:disabled),a:hover,select:hover,.tune,button[aria-expanded=true] {background:#ffffff10}
@@ -91,8 +91,9 @@ header {height:58px;border-bottom:1px solid #44474d;gap:18px;position:relative;z
 .skeleton {background:linear-gradient(105deg,transparent 35%,#fff 48%,transparent 61%) 0 0/230% 100%,
   repeating-linear-gradient(#0001 0 2px,transparent 2px 13px,#0001 13px 15px,transparent 15px 26px,#0001 26px 28px,transparent 28px 39px,#0001 39px 41px,transparent 41px 52px,#0001 52px 54px,transparent 54px 154px);
   width:90%;margin:0 auto;animation:shimmer 1.6s linear infinite}
-@keyframes shimmer {to{background-position:-230% 0,0 0}}
-.status {position:fixed;z-index:3;left:50%;top:85px;transform:translateX(-50%);background:#252830;
+@keyframes shimmer {to{opacity:.55}}
+.status {position:fixed;z-index:3;left:50%;top:85px;transform:translateX(-50%)}
+.status>.surface,.status:not(:has(.surface)) {background:#252830;
   padding:12px 20px;border:1px solid #ffffff22;border-radius:12px;box-shadow:0 6px 26px #0003}
 .spin {animation:spin 1s linear infinite}
 @keyframes spin {to{transform:rotate(360deg)}}
@@ -117,10 +118,10 @@ input[type=range]::-webkit-slider-runnable-track {height:5px;border-radius:8px;b
 input[type=range]::-moz-range-track {height:5px;border-radius:8px;background:var(--rail)}
 input[type=range]::-webkit-slider-thumb {appearance:none;background:#eafffa;border:3px solid var(--mint);
   width:15px;height:15px;border-radius:50%;margin-top:-5px;box-shadow:var(--halo);
-  transform:scale(var(--scale));transition:transform .14s,box-shadow .14s}
+  transform:scale(var(--scale));transition:transform .14s}
 input[type=range]::-moz-range-thumb {background:#eafffa;border:3px solid var(--mint);
   width:9px;height:9px;border-radius:50%;box-shadow:var(--halo);
-  transform:scale(var(--scale));transition:transform .14s,box-shadow .14s}
+  transform:scale(var(--scale));transition:transform .14s}
 .tools {font-size:13px}
 .tools button[aria-pressed=true] {color:var(--mint)}
 .speed {position:relative}
@@ -137,21 +138,19 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .karaoke section>div+div {font-size:15px;color:var(--muted);margin-top:2px}
 .sung {color:var(--mint);font-weight:600}
 .karaoke bdi button {display:inline;padding:0;min-height:0;min-width:0;max-width:100%;overflow-wrap:anywhere}
-.popup {position:absolute;z-index:6;background:#22252b;border:1px solid #434650;
-  box-shadow:0 12px 36px #0004;border-radius:14px;padding:12px;overflow:auto;
+.popup {position:absolute;z-index:6;
   width:280px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 160px);font-size:14px}
 .popup h2 {font-size:15px;font-weight:600}
 .library,.export {top:calc(100% + 8px)}
 .library {
-  left:0;z-index:50;max-height:60vh;overflow-y:auto;overscroll-behavior:contain;
-  background:#22252b;border:1px solid #666d79;box-shadow:0 25px 50px -12px #0008;
+  left:0;z-index:50;max-height:60vh;
 }
 .export,.settings {right:2vw}
 .library h2,.export h2 {margin:7px 9px 10px;color:#bfc5ce;font-size:13px}
 .library button,.export button,.export a {width:100%;justify-content:start;min-height:39px;text-decoration:none}
 .library small {color:var(--muted);min-width:28px}
 .library svg {margin-left:auto}
-.settings {bottom:calc(100% + 10px);width:375px;padding:14px 19px 18px}
+.settings {bottom:calc(100% + 10px);width:385px}
 .row {min-height:45px;justify-content:space-between}
 .row label,.row span,.counter {gap:6px}
 .row button,.channel button {background:#ffffff0a}
@@ -309,8 +308,7 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
   .studio .openGp span {display:none}
 }
 @media(max-width:600px) {.studio .picker>button {max-width:34vw}}
-.jobPanel {width:min(510px,94vw);max-height:90dvh;color:inherit;background:#20232a;
-  border:1px solid #474d58;border-radius:18px;padding:12px 22px 18px;box-shadow:0 20px 64px #0007}
+.jobPanel {width:min(510px,94vw);max-height:90dvh;color:inherit;background:none;border:0;overflow:visible;padding:0}
 .jobPanel::backdrop {background:#06091099}
 .jobPanel h2 {font-size:18px}
 .jobPanel small {display:block;color:var(--muted);line-height:1.6;margin:12px 0}
@@ -323,12 +321,12 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .jobPanel li span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jobPanel [role=alert] {padding:12px;border-radius:8px;background:#532931;color:#ffcbcb}
 .jobTrack {background:#40444e;border-radius:5px;overflow:hidden}
-.jobTrack div {height:6px;background:var(--mint);transition:width .14s linear}
+.jobTrack div {height:6px;background:var(--mint);transform-origin:left;transition:transform .14s linear}
 .jobSteps {display:flex;justify-content:space-between;gap:3px;margin:10px 0 16px;color:#a1a8b5;font-size:11px;text-align:center}
 .jobSteps [aria-current=true],.jobPanel b {color:var(--mint)}
 .jobPanel [role=log] {background:#14171c;color:#c3c9d3;font:12px/1.8 Consolas,monospace;
   max-height:14dvh;overflow:auto;padding:10px 12px;border-radius:10px;margin-bottom:12px}
-.export {max-height:min(75dvh,640px);overflow-y:auto}
+.export {max-height:min(75dvh,640px)}
 .jobTiming {margin:12px 0;font-size:13px}
 .jobTotals {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:#15181e;
   padding:12px;border-radius:10px;gap:6px;color:var(--muted);font-size:12px}
@@ -343,8 +341,8 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .jobPhases [data-status=completed] span:first-child:before {content:"✓ ";color:var(--mint)}
 .timeBadge {padding:3px 8px;background:#ffffff0c;border:1px solid #ffffff10;
   border-radius:8px;font-size:12px;text-align:right;flex-shrink:0;max-width:48%}
-.popup,.jobPanel {background:linear-gradient(145deg,#202e46,#131e31);
-  border-color:#bacdea38;box-shadow:0 18px 54px #03091866,0 2px 5px #03091822;
+.popup>.surface,.jobPanel>.surface {background:linear-gradient(145deg,#202e46,#131e31);
+  border:1px solid #bacdea38;box-shadow:0 18px 54px #03091866,0 2px 5px #03091822;
   scrollbar-color:#51617a transparent;scrollbar-width:thin;overscroll-behavior:contain}
 .jobTotals,.jobPanel [role=log],.jobPanel input[type=password] {background:#0c1627}
 .jobTrack div {background:linear-gradient(90deg,#39bcae,var(--mint))}
@@ -352,15 +350,10 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .grip:after {background:#8294af}
 .grip:active:after,.grip:hover:after {transform:scaleX(1.4);background:var(--mint)}
 .play {box-shadow:0 2px 16px #76efd226}
-@keyframes reveal {from {opacity:0;transform:translateY(var(--dy,-6px)) scale(.986)}}
 @keyframes appear {from {opacity:0}}
-@keyframes dismiss {to {opacity:0;transform:translateY(var(--dy,-6px)) scale(.986)}}
 @media(prefers-reduced-motion:no-preference) {
-  .settings,.jobPanel {--dy:7px}
-  .popup,.jobPanel[open] {animation:reveal .18s cubic-bezier(.2,.8,.3,1)}
-  main[data-closing=true] .popup {animation:dismiss .12s ease-in forwards;pointer-events:none}
-  .jobPanel::backdrop,.jobTiming,.diagnostic,.status,.engraving {animation:appear .18s ease-out}
-  .grip:after,button {transition:transform .15s ease-out,background-color .15s,color .15s}
+  .jobTiming,.diagnostic,.engraving {animation:appear .18s ease-out}
+  .grip:after,button {transition:transform .15s ease-out}
   button:active:not(:disabled) {transform:scale(.96)}
   .play:hover:not(:active) {transform:scale(1.05)}
 }
@@ -375,7 +368,7 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .diagnostic pre {overflow:auto;max-height:24dvh;padding:10px;white-space:pre-wrap;
   overflow-wrap:anywhere;background:#14171c;border-radius:8px;user-select:text}
 @media(max-width:480px) {
-  .jobPanel {padding:10px 12px 14px}
+  .jobPanel {--dialog-padding:10px 12px 14px}
   .jobTotals {padding:10px 8px;font-size:11px}
   .jobTotals strong {font-size:12px}
   .jobSteps {font-size:10px}

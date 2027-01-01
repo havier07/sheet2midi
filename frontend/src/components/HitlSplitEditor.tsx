@@ -1,3 +1,4 @@
+import { SelectDropdown } from './SelectDropdown'
 import { apiBase } from '../apiBase.ts'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react'
@@ -218,16 +219,16 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
       <small role="status">{busy || pending.length?'Đang lưu…':error?'Chưa lưu':'Đã lưu · v'+version}</small>
     </div>
     <div className="editBar">
-      <select aria-label="Trường độ chèn" disabled={locked} value={insertLength} onChange={e=>setLength(e.target.value)}>
+      <SelectDropdown aria-label="Trường độ chèn" disabled={locked} value={insertLength} onChange={e=>setLength(e.target.value)}>
         {durations.map((q,i)=><option value={q} key={q}>{labels[i]}</option>)}
-      </select>
+      </SelectDropdown>
       <button disabled={locked} onClick={()=>queue({op:'INSERT_NOTE',note_id,pitch:pitch??60,duration_q:insertLength})}>+ Nốt</button>
       <button disabled={locked} onClick={()=>queue({op:'INSERT_REST',note_id,duration_q:insertLength})}>+ Lặng</button>
       <button disabled={locked || pitch==null || item.grace} onClick={()=>queue({op:'TOGGLE_TIE',note_id})}>Nối nốt</button>
       <button title="Xóa sự kiện" disabled={locked} onClick={()=>queue({op:'DELETE_EVENT',note_id})}><Trash2/></button>
-      {!!item.lyrics.length && <select aria-label="Lời" value={verse} onChange={e=>setVerse(e.target.value)}>
+      {!!item.lyrics.length && <SelectDropdown aria-label="Lời" value={verse} onChange={e=>setVerse(e.target.value)}>
         {item.lyrics.map(l=><option key={l.verse} value={l.verse}>Lời {l.verse}</option>)}
-      </select>}
+      </SelectDropdown>}
       <input aria-label="Sửa lời" placeholder="Sửa lời…" ref={input} value={text} readOnly={locked}
         disabled={item.rest} onChange={e=>queue({op:'UPDATE_LYRIC',note_id,text:e.target.value,verse})}/>
       {item.rhythm_warning && <span className="issue">Kiểm tra nhịp</span>}

@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { preview } from 'vite'
+
+const server=await preview({preview:{host:'127.0.0.1',port:4198}})
+const browser=await chromium.launch({channel:'chrome'})
+try {
+  const page=await browser.newPage()
+  page.setDefaultTimeout(15000)
+  const errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.addInitScript(()=>{
+    window.motions=[]
+    document.addEventListener('animationstart',e=>{
+      const el=e.target
+      if(!el.matches('.surface')) return
+      const shell=el.parentElement
+      window.motions.push({name:e.animationName,classes:[...shell.classList],
+        animations:el.getAnimations().length,connected:el.isConnected,
+        inert:shell.inert,pointer:getComputedStyle(el).pointerEvents,
+        open:shell.matches('dialog')?shell.open:true})
+    },true)
+  })
+  await page.goto(server.resolvedUrls.local[0])
+  await page.locator('.engraving svg').first().waitFor()
+  await page.locator('.openJob').hover()
+  await page.getByRole('tooltip').waitFor()
+  await page.locator('.brand').first().hover()
+  await page.locator('.hint').waitFor({state:'detached'})
+  const speed=page.locator('.speed select')
+  await speed.click()
+  await page.locator('.choices').waitFor()
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  assert.equal(await speed.inputValue(),'0.9')
+  await page.locator('.choices').waitFor({state:'detached'})
+  await page.locator('.tune').click()
+  const count=page.locator('.settings select').first()
+  await count.click()
+  await page.locator('.choices[data-exit=false]').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.choices').waitFor({state:'detached'})
+  assert.ok(await page.locator('.settings').isVisible())
+  await count.click()
+  await page.locator('.choices [role=option]').nth(1).click()
+  assert.equal(await count.inputValue(),'1')
+  await page.locator('.brand').first().click()
+  await page.locator('.settings').waitFor({state:'detached'})
+  await page.locator('.openJob').click()
+  await page.keyboard.press('Escape')
+  await page.locator('.jobPanel').waitFor({state:'detached'})
+  for(const [trigger,box] of [['.picker button','.library'],['.download','.export'],['.openJob','.jobPanel']]) {
+    await page.locator(trigger).first().click()
+    await page.locator(box).waitFor()
+    await page.locator(box+' > .surface').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
+    await page.keyboard.press('Escape')
+    await page.locator(box).waitFor({state:'detached'})
+  }
+  const motions=await page.evaluate(()=>window.motions)
+  for(const name of ['library','export','settings','choices','jobPanel','hint','status']) {
+    for(const phase of ['In','Out']) {
+      const expected=(name==='jobPanel'?'modal':'surface')+phase
+      const match=motions.find(m=>m.classes.includes(name) && m.name===expected)
+      assert.ok(match?.connected && match.open && match.animations>0,JSON.stringify({name,phase,motions}))
+      if(phase==='Out') {
+        assert.ok(match.inert)
+        assert.equal(match.pointer,'none')
+      }
+    }
+  }
+  console.log('Real enter + exit animations',motions.length)
+  await page.emulateMedia({reducedMotion:'reduce'})
+  await speed.click()
+  assert.equal(await page.locator('.choices>.surface').evaluate(el=>getComputedStyle(el).animationName),'none')
+  await page.locator('.brand').first().click()
+  await page.locator('.choices').waitFor({state:'detached'})
+  assert.deepEqual(errors,[])
+  console.log('Motion, keyboard, outside click, disabled motion passed')
+} finally {
+  await browser.close()
+  await server.close()
+}

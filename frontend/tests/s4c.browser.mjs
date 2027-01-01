@@ -19,6 +19,7 @@ try {
   await page.locator('.openJob').click()
   const dialog=page.locator('.jobPanel')
   const file=dialog.locator('input[type=file]')
+  await dialog.locator('.advanced summary').click()
   await dialog.locator('input[type=password]').fill(key)
   await file.setInputFiles({name:'Bản nhạc số 1.musicxml',mimeType:'application/xml',
     buffer:readFileSync('../tests/golden/g06.musicxml')})
@@ -27,7 +28,9 @@ try {
   await page.locator('.picker span',{hasText:'Bản nhạc số 1.musicxml'}).waitFor()
   await page.locator('.paper svg').first().waitFor()
   async function menu() {
-    if(!await page.locator('.export').isVisible()) await page.locator('.download').click()
+    const trigger=page.locator('.download')
+    if(await trigger.getAttribute('aria-expanded')!=='true') await trigger.click()
+    await page.locator('.export[data-exit=false] > .surface').waitFor()
   }
   await menu()
   assert.equal(await page.locator('.export').getByText(/mscz/).count(),0)
@@ -89,9 +92,9 @@ try {
   await page.waitForFunction(text=>document.querySelector('.jobTotals span:last-child strong')?.textContent!==text,initial)
   assert.match(await dialog.locator('.jobPhases [data-status=running]').textContent(),/2\/3.*Audiveris.*Còn/)
   assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth))
-  await dialog.locator('summary').waitFor()
+  await dialog.locator('.diagnostic summary').waitFor()
   assert.match(await dialog.getByRole('alert').textContent(),/Thử tách trang/)
-  await dialog.locator('summary').click()
+  await dialog.locator('.diagnostic summary').click()
   await dialog.getByText('Copy',{exact:true}).click()
   assert.deepEqual(JSON.parse(await page.evaluate(()=>navigator.clipboard.readText())),error)
   await page.unroute('**/demo-events*')

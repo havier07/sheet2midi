@@ -3,7 +3,7 @@ import { MoveHorizontal, MoveVertical, Minus, Plus, Piano } from 'lucide-react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import type { SpessaEngine } from '../player/SpessaEngine'
 import { clamp, upper } from '../player/score'
-import { geometry, jumps, keyboard, render, rollData, ruler, visible, type RollView } from '../player/pianoRoll'
+import { RollScroll, geometry, jumps, keyboard, render, rollData, ruler, type RollView } from '../player/pianoRoll'
 
 function zoomButtons(axis:string,zoom:number,change:(n:number)=>void) {
   return <div className="rollZoom">
@@ -15,7 +15,7 @@ function zoomButtons(axis:string,zoom:number,change:(n:number)=>void) {
   </div>
 }
 
-export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clock:AudioClockMaster}) {
+export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engine:SpessaEngine;clock:AudioClockMaster}) {
   const {score,mix:{muted,solo,transpose}} = engine
   const data = useMemo(()=>rollData(score),[score])
   const marks = useMemo(()=>jumps(score),[score])
@@ -24,6 +24,8 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
   const [height,resize] = useState(()=>clamp(innerHeight*.3,155,335))
   const host = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLElement>(null)
+  const followButton=useRef<HTMLButtonElement>(null)
+  const follow=useRef(()=>{})
   const handle = useRef(0)
   const configure = useRef<(patch:Partial<RollView>)=>void>(()=>{})
   const changeHeight = (h:number)=>resize(clamp(h,125,innerHeight*.65))
@@ -34,10 +36,23 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
       zoomX:1,zoomY:1,pan:0,hidden:[],transpose:0}
     let canvas=document.createElement('canvas')
     let worker:Worker | undefined, ctx:CanvasRenderingContext2D | null=null
+    const scroll=new RollScroll()
     let busy=false, pending=false, active=-1, left=0
-    let drag:{x:number;y:number;left:number;pan:number;keys:boolean} | undefined
+    let drag:{x:number;y:number;left:number;pan:number;origin:number;seek:boolean;moving:boolean} | undefined
+    let detached=false, revision=-1, animation=0
+    let returning:{left:number;start:number}|undefined
+    const pill=followButton.current!
+    let previous=0, resumed=false
     const paint=()=>{
-      const ms=clock.time
+      if(busy) {pending=true;return}
+      const now=Number(document.timeline.currentTime ?? clock.timestamp)
+      const speed=engine.playing && !engine.counting ? engine.mix.speed : 0
+      const wrapped=engine.mix.loop && clock.time<previous-100
+      const reset=resumed || revision!==engine.transportRevision || wrapped
+      resumed=false
+      revision=engine.transportRevision
+      previous=clock.time
+      const ms=scroll.sample(clock.time,now,speed,reset)
       const mark=upper(marks,ms,m=>m.ms)-1
       if (mark!==active) {
         nav.children[active]?.removeAttribute('aria-current')
@@ -49,8 +64,15 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
             nav.scrollLeft=button.offsetLeft-8
         }
       }
-      if (busy) { pending=true; return }
-      left=drag?.left ?? geometry(data,view).leftAt(ms)
+      const {leftAt,span}=geometry(data,view)
+      const target=leftAt(ms)
+      if(returning) {
+        const progress=clamp((now-returning.start)/280,0,1)
+        left=target+(returning.left-target)*(1-progress)**3
+        if(progress===1) returning=undefined
+      } else if(drag?.seek) left=drag.left
+      else if(detached) left=clamp(left,0,Math.max(0,data.duration-span))
+      else left=target
       if (worker) {
         busy=true
         worker.postMessage({ms,left})
@@ -94,45 +116,79 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
       width:box.clientWidth,height:box.clientHeight,dpr:devicePixelRatio
     }))
     observer.observe(box)
+    // A monitor change can update devicePixelRatio without changing the CSS box.
+    function monitor() {
+      if(view.dpr!==devicePixelRatio) configure.current({dpr:devicePixelRatio})
+    }
+    window.addEventListener('resize',monitor)
+    const resync=()=>{resumed=true}
+    document.addEventListener('visibilitychange',resync,true)
     const unsubscribe=clock.onFrame(paint)
     const pan=(value:number)=>configure.current({pan:clamp(value, -((data.high+data.low)/2),127-(data.high+data.low)/2)})
     function wheel(e:WheelEvent) {
       e.preventDefault()
       pan(view.pan-Math.sign(e.deltaY)*3)
     }
-    function scrub(e:PointerEvent,snap:boolean) {
-      if (!drag) return
-      const {scale,row,y}=geometry(data,view)
-      if (drag.keys) { pan(drag.pan+(e.clientY-drag.y)/row); return }
-      const x=e.clientX-box.getBoundingClientRect().left
-      const py=e.clientY-box.getBoundingClientRect().top
-      let time=clamp(drag.left+(x-keyboard)/scale,0,data.duration)
-      // A note click targets the same attack as a click in Clean Sheet.
-      // Dragging and ruler clicks always address the continuous time axis.
-      if (snap && py>=ruler) for (const lane of data.rows) {
-        const top=y(lane.pitch+(lane.drum?0:view.transpose))
-        if (py<top || py>=top+row) continue
-        visible(lane,time,time+.001,n=>{if (!view.hidden.includes(n.channel)) time=n.start_ms})
+    follow.current=()=>{
+      detached=false
+      pill.hidden=true
+      if(matchMedia('(prefers-reduced-motion:reduce)').matches) {paint();return}
+      returning={left,start:performance.now()}
+      const step=()=>{
+        if(!returning) return
+        if(!engine.playing) paint()
+        animation=requestAnimationFrame(step)
       }
-      engine.seek(time)
+      cancelAnimationFrame(animation)
+      step()
     }
+    function resume(e:Event) { if(e.type==='roll-follow' && detached) follow.current() }
+    window.addEventListener('roll-follow',resume)
     function down(e:PointerEvent) {
       if (!e.isPrimary || e.button!==0) return
+      const rect=box.getBoundingClientRect()
+      const seek=e.clientY-rect.top<ruler && e.clientX-rect.left>=keyboard
       box.setPointerCapture(e.pointerId)
-      drag={x:e.clientX,y:e.clientY,left,pan:view.pan,keys:e.clientX-box.getBoundingClientRect().left<keyboard}
-      if (!drag.keys) scrub(e,true)
+      returning=undefined
+      drag={x:e.clientX,y:e.clientY,left,pan:view.pan,origin:rect.left,seek,moving:false}
+      if(seek) move(e)
     }
     function move(e:PointerEvent) {
-      if (e.isPrimary && drag && (drag.keys || Math.abs(e.clientX-drag.x)>2)) scrub(e,false)
+      if(!e.isPrimary) return
+      if(!drag) {
+        box.style.cursor=e.offsetY<ruler && e.offsetX>=keyboard?'ew-resize':'grab'
+        return
+      }
+      const {scale,row,span}=geometry(data,view)
+      if(drag.seek) {
+        engine.seek(clamp(drag.left+(e.clientX-drag.origin-keyboard)/scale,0,data.duration))
+        return
+      }
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+      if(!drag.moving && Math.hypot(dx,dy)<4) return
+      drag.moving=detached=true
+      box.style.cursor='grabbing'
+      pill.hidden=false
+      left=clamp(drag.left-dx/scale,0,Math.max(0,data.duration-span))
+      if(view.zoomY>1) pan(drag.pan+dy/row)
+      else paint()
     }
-    function end() { drag=undefined; paint() }
+    function end() {
+      drag=undefined
+      box.style.cursor='grab'
+      paint()
+    }
     box.onpointerdown=down
     box.onpointermove=move
     box.onlostpointercapture=end
     box.addEventListener('wheel',wheel,{passive:false})
     return ()=>{
+      document.removeEventListener('visibilitychange',resync,true)
+      window.removeEventListener('roll-follow',resume)
+      cancelAnimationFrame(animation)
       unsubscribe()
       observer.disconnect()
+      window.removeEventListener('resize',monitor)
       worker?.terminate()
       box.onpointerdown=box.onpointermove=box.onlostpointercapture=null
       box.removeEventListener('wheel',wheel)
@@ -145,7 +201,7 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
     configure.current({hidden,transpose,zoomX,zoomY})
   },[score,muted,solo,transpose,zoomX,zoomY])
 
-  return <section className="roll" aria-label="Piano Roll" style={{height}}>
+  return <section className="roll" aria-label="Piano Roll" style={{height}} data-open={open} inert={!open}>
     <div role="separator" aria-label="Chiều cao Piano Roll" tabIndex={0} aria-valuenow={Math.round(height)}
       aria-valuemin={125} aria-valuemax={Math.round(innerHeight*.65)} className="grip"
       onKeyDown={e=>{if (['ArrowUp','ArrowDown'].includes(e.key)) changeHeight(height+(e.key==='ArrowUp'?20:-20))}}
@@ -157,6 +213,7 @@ export default function PianoRollCanvas({engine,clock}: {engine:SpessaEngine;clo
       {zoomButtons('ngang',zoomX,horizontal)}
       {zoomButtons('dọc',zoomY,vertical)}
     </div>
-    <div className="rollCanvas" ref={host} title="Bấm nốt hoặc kéo để tua · Cuộn hoặc kéo bàn phím để đổi vùng cao độ"/>
+    <div className="rollCanvas" ref={host} title="Kéo để xem · Tua trên thước ô nhịp · Cuộn để đổi cao độ"/>
+    <button ref={followButton} hidden className="follow" onClick={()=>follow.current()}>Theo con trỏ</button>
   </section>
 }

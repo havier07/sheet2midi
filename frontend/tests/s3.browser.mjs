@@ -11,7 +11,7 @@ try {
   page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)})
   page.on('console',m=>{if(m.type()==='error') console.log(m.text())})
   page.on('response',r=>{if(r.status()>=400) console.log(r.status(),r.url().split('?')[0])})
-  await page.goto('http://localhost:5173/')
+  await page.goto(process.env.S3_URL??'http://localhost:5173/')
   await page.locator('.grip').waitFor()
   for(const [width,height] of [[1280,720],[390,640]]) {
     await page.setViewportSize({width,height})
@@ -61,5 +61,13 @@ try {
   console.log(await page.evaluate(()=>[window.historyLog,document.querySelector('.scrubber input').value,
     document.querySelector('svg .active')?.id]))
   assert.deepEqual(await page.evaluate(()=>window.historyLog),['0%','15%','35%','55%','70%','85%','100%'])
+  await page.locator('.openJob').click()
+  await page.locator('dialog input[type=file]').setInputFiles({name:'cache.mxl',mimeType:'application/octet-stream',
+    buffer:readFileSync('../tmp_out/s3-g06/clean.mxl')})
+  await page.getByText(/Đã có trong bộ nhớ đệm/).waitFor()
+  const timing=await page.evaluate(()=>performance.getEntriesByType('resource')
+    .filter(e=>e.name.includes('/api/jobs/cache-check')).at(-1)?.duration)
+  console.log('Cache hit HTTP',timing,'ms')
+  assert.ok(timing>=0 && timing<1000)
   assert.deepEqual(errors,[])
 } finally {await browser.close()}

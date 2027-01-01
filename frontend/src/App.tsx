@@ -1,3 +1,6 @@
+import { AnimatedPopover, AnimatedModal } from './components/Motion'
+import { usePresence } from './components/usePresence'
+import { SelectDropdown } from './components/SelectDropdown'
 import { apiBase } from './apiBase.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import HitlSplitEditor from './components/HitlSplitEditor'
@@ -8,7 +11,7 @@ import { Pencil, FileUp, Check, ChevronDown, Download, FileMusic, LoaderCircle, 
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
-import { clamp, loadScore, type Score } from './player/score'
+import { clamp, upper, loadScore, type Score } from './player/score'
 import { localFont } from './player/SoundFontProvider'
 import CleanSheetView from './components/CleanSheetView'
 import KaraokeBar from './components/KaraokeBar'
@@ -22,13 +25,19 @@ const pieces: Record<string,string> = {
   g04:'Sáo · Largo', g05:'Hòa tấu 18 bè', g06:'Dây và bộ gõ', g07:'Lời ca đa ngữ',
   g08:'Piano và pedal', g09:'Chuyển nhạc cụ', g10:'Liên âm phức hợp', long:'Bài tập 160 ô nhịp',
 }
+const speeds=[.25,.5,.75,.9,1,1.1,1.25,1.5,1.75,2]
+const shortcuts=[
+  ['Space','Phát hoặc tạm dừng'],['0 – 9','Tua đến 0 – 90%'],['← / →','Lùi hoặc tiến 5 giây'],
+  ['Shift + ← / →','Ô nhịp trước hoặc sau'],['M','Tắt hoặc bật tiếng'],['↑ / ↓','Âm lượng ±10%'],
+  ['[ / ]','Giảm hoặc tăng tốc độ'],['P','Ẩn hoặc hiện Piano Roll'],['F','Theo con trỏ'],['?','Phím tắt']
+]
 const pad = (v: number) => String(v).padStart(2,'0')
 function timestamp(ms: number) {
   const seconds = Math.floor(Math.abs(ms)/1000)
   return (ms<0?'−':'') + pad(Math.floor(seconds/60)) + ':' + pad(seconds%60)
 }
-function Status({text,loading=false}: {text:string; loading?:boolean}) {
-  return <div role="status" className="status">{loading && <LoaderCircle className="spin"/>}{text}</div>
+function Status({text,loading=false,motion}: {text:string; loading?:boolean; motion?:React.HTMLAttributes<HTMLDivElement>}) {
+  return <AnimatedPopover {...motion} role="status" className="status">{loading && <LoaderCircle className="spin"/>}{text}</AnimatedPopover>
 }
 
 export default function App() {
@@ -50,10 +59,14 @@ function saveBlob(blob:Blob,name:string) {
 function Library() {
   const [id,setId] = useState('study')
   const [revision,bump]=useState(0)
-  const [upload,setUpload]=useState<File[]>()
+  const [upload,showUpload]=useState<{files:File[];key:number}>()
+  const uploadId=useRef(0)
+  const setUpload=(files?:File[])=>showUpload(files && {files,key:++uploadId.current})
+  const modal=usePresence(upload)
   const [loaded,setLoaded]=useState<Loaded>()
   const [gp,setGp]=useState<File>()
   const [drag,setDrag]=useState(false)
+  const dropped=usePresence(drag)
   const input=useRef<HTMLInputElement>(null)
   function read(file?:File) {
     if (file && accepts(file)) setGp(file)
@@ -68,8 +81,8 @@ function Library() {
     else if(files.length) setUpload(files)
   }}>
     <input hidden type="file" accept={extensions} ref={input} onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/>
-    {drag && <div className="drop">Thả bản nhạc hoặc các trang ảnh</div>}
-    {upload && <JobProgressPanel initial={upload} apiKey={loaded?.key??''}
+    {dropped.content && <div className="drop" {...dropped.props}>Thả bản nhạc hoặc các trang ảnh</div>}
+    {modal.content && <JobProgressPanel key={modal.content.key} motion={modal.props} initial={modal.content.files} apiKey={loaded?.key??''}
       close={()=>setUpload(undefined)} ready={(job,name,ctx,key,formats)=>{
         setUpload(undefined);setGp(undefined);setLoaded({name,ctx,key,formats});setId(job);bump(n=>n+1)
       }}/>}
@@ -104,27 +117,32 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
   const [editing,setEditing]=useState(false)
   const [saving,setSaving]=useState(false)
   const [roll,showRoll]=useState(!!select)
+  const rollPresence=usePresence(roll && !editing,280)
+  const [hud,feedback]=useState('')
+  const hudTimer=useRef(0)
+  const hudPresence=usePresence(hud)
+  const [help,setHelp]=useState(false)
+  const helpPresence=usePresence(help)
+  const savedVolume=useRef(1)
+  const badge=useRef<HTMLButtonElement>(null)
+  const [barInput,editBar]=useState<string>()
+  const [hover,preview]=useState<{x:number;text:string}>()
+  const tip=usePresence(hover)
+  useEffect(()=>()=>clearTimeout(hudTimer.current),[])
   const [,refresh] = useState(0)
   const engine = useMemo(()=>new SpessaEngine(initial,()=>refresh(n=>n+1),localFont,loaded?.ctx),[initial])
   const clock = useMemo(()=>new AudioClockMaster(score.sync,score.tracks),[score])
   const [zoom,setZoom] = useState(100)
   const [pages,setPages] = useState('')
   const [svg,setSvg]=useState<string>()
-  const [panel,setPanel] = useState('')
-  const [exiting,setExiting] = useState(false)
-  function open(next:string) {
-    if (!next && panel && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setExiting(true)
-      return
-    }
-    setExiting(false)
-    setPanel(next)
-  }
+  const [panel,open]=useState('')
+  const library=usePresence(panel==='pieces')
+  const downloads=usePresence(panel==='export')
+  const settings=usePresence(panel==='settings')
+  const [pendingPiece,setPendingPiece]=useState('')
   useEffect(()=>{
-    if (!exiting) return
-    const timer=setTimeout(()=>{setPanel('');setExiting(false)},125)
-    return ()=>clearTimeout(timer)
-  },[exiting])
+    if(!library.content && pendingPiece) select?.(pendingPiece)
+  },[library.content,pendingPiece,select])
   const [karaoke,setKaraoke] = useState(!!score.sync.lyrics.length)
   const [sheet,setSheet] = useState('Đang nạp Verovio WASM…')
   const [loading,setLoading] = useState(false)
@@ -153,6 +171,10 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
       last = now
       const t = engine.counting ? time : clamp(time,0,duration)
       const label = timestamp(t)
+      const bars=score.timing.bars
+      const bar=bars[Math.max(0,upper(bars,t,b=>b.ms)-1)]
+      if(badge.current && bar && badge.current.textContent!=='Ô '+bar.number)
+        badge.current.textContent='Ô '+bar.number
       // A scheduled audio frame can land between replacing the score's
       // controls and the effect cleanup that stops the old clock.
       const output = current.current, input = slider.current
@@ -191,11 +213,59 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
   }
   useEffect(()=>{
     const keyboard = (event: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]')) return
-      if (event.key === 'Escape') open('')
-      if (event.code !== 'Space' || event.repeat || (event.target as Element).closest('button,input,select,a')) return
+      if(event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey ||
+        event.isComposing || document.querySelector('dialog[open]')) return
+      if(event.key==='Escape') {
+        if(!document.querySelector('.choices')) open('')
+        return
+      }
+      const target=event.target
+      if(editing || (target instanceof Element && target.closest('input,select,textarea,[contenteditable],.grip'))) return
+      const key=event.key.toLowerCase()
+      if(event.code==='Space' && target instanceof Element && target.closest('button:focus-visible,a:focus-visible')) return
+      if(event.repeat && [' ','m','p','?'].includes(key)) return
+      const ms=Math.max(0,engine.read().ms)
+      const bars=score.timing.bars
+      let message=''
+      if(/^\d$/.test(key)) {
+        const to=duration*Number(key)/10
+        engine.seek(to)
+        message=(+key*10)+'% · '+timestamp(to)
+      } else if(key==='arrowright' || key==='arrowleft') {
+        const dir=key==='arrowright'?1:-1
+        if(event.shiftKey) {
+          const index=clamp(upper(bars,ms,b=>b.ms)-1+dir,0,bars.length-1)
+          engine.seek(bars[index].ms)
+          message='Ô '+bars[index].number
+        } else {
+          engine.seek(ms+dir*5000)
+          message=dir===1?'⏩ +5s':'⏪ −5s'
+        }
+      } else if(key==='m' || key==='arrowup' || key==='arrowdown') {
+        if(key==='m' && mix.volume) savedVolume.current=mix.volume
+        const volume=key==='m'?(mix.volume?0:savedVolume.current):
+          clamp(Math.round(mix.volume*100)+(key==='arrowup'?10:-10),0,400)/100
+        engine.configure({volume})
+        message=volume?'🔊 '+Math.round(volume*100)+'%':'🔇 Tắt tiếng'
+      } else if(key==='p') {
+        showRoll(!roll)
+        message=roll?'Ẩn Piano Roll':'Hiện Piano Roll'
+      } else if(key==='f' && roll) {
+        window.dispatchEvent(new Event('roll-follow'))
+        message='Theo con trỏ'
+      } else if((key==='[' || key===']') && !engine.counting) {
+        const speed=speeds[clamp(speeds.indexOf(mix.speed)+(key===']'?1:-1),0,speeds.length-1)]
+        engine.configure({speed})
+        message=speed+'×'
+      } else if(event.code==='Space') {
+        message=engine.playing?'Tạm dừng':'Phát'
+        void toggle()
+      } else if(key==='?') {open('');setHelp(true)}
+      else return
       event.preventDefault()
-      void toggle()
+      clearTimeout(hudTimer.current)
+      feedback(message)
+      hudTimer.current=window.setTimeout(()=>feedback(''),500)
     }
     window.addEventListener('keydown',keyboard)
     return ()=>window.removeEventListener('keydown',keyboard)
@@ -217,7 +287,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
     const stmt=doc.querySelector('meiHead titleStmt')
     const name=stmt?.querySelector('title')?.textContent?.trim()
     const composer=stmt?.querySelector('persName[role="composer"], composer')?.textContent?.trim()
-    return {title:(name || baseName.replace(/_+/g,' ')).normalize('NFC'),
+    return {title:(name || loaded.name).normalize('NFC'),
       composer:composer?.normalize('NFC') || ''}
   },[score.mei,loaded,baseName])
   const {title,composer}=heading
@@ -244,10 +314,14 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
       saveBlob(await res.blob(),url.split('/').at(-1)!)
     } catch(e) {setError('Không tải được tệp · '+String(e))}
   }
-  const menu = (name:string) => open(panel===name && !exiting?'':name)
-  const message = error || sheet || (font ? 'Đang nạp SoundFont…' : loading ? 'Đang khởi tạo âm thanh…' : rendering ? 'Đang kết xuất WAV…':'')
-  return <main className={select?'studio':'embed'} data-closing={exiting}
-    onPointerDown={e=>{if (!(e.target as Element).closest('.popup,[aria-expanded]')) open('')}}>
+  const menu = (name:string) => {
+    setPendingPiece('')
+    open(panel===name?'':name)
+  }
+  const message = pendingPiece ? 'Đang mở bản nhạc…' : error || sheet || (font ? 'Đang nạp SoundFont…' : loading ? 'Đang khởi tạo âm thanh…' : rendering ? 'Đang kết xuất WAV…':'')
+  const toast=usePresence(message)
+  return <main className={select?'studio':'embed'}
+    onPointerDown={e=>{if (!(e.target as Element).closest('.popup,button[aria-expanded]')) open('')}}>
     {!select && <EmbedControls engine={engine} clock={clock} play={toggle} error={error}/>}
     {select && <header>
       <div className="brand"><img src="/favicon.svg" width="30" height="30" alt=""/><strong>Sheet2Midi</strong></div>
@@ -255,11 +329,11 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         <button aria-expanded={panel==='pieces'} onClick={()=>menu('pieces')} title="Chọn bản nhạc">
           <FileMusic size={17}/><span>{title}</span><ChevronDown size={15}/>
         </button>
-        {panel==='pieces' && <section className="popup library">
+        {library.content && <AnimatedPopover {...library.props} className="popup library">
           <h2>Bản nhạc</h2>
-          {Object.entries(pieces).map(([id,label])=><button key={id} onClick={()=>{open(''); select(id)}}>
+          {Object.entries(pieces).map(([id,label])=><button key={id} onClick={()=>{if(id!==score.id) setPendingPiece(id); open('')}}>
             <small>{id==='study'?'♫':id}</small>{label}{id===score.id && <Check/>}</button>)}
-        </section>}
+        </AnimatedPopover>}
       </div>
       <button className="openJob" title="Nhập bản nhạc" onClick={openJob}><FileUp/></button>
       <button className="openGp" title="Mở hoặc thả tệp Guitar Pro" onClick={openGp}><Guitar/><span>Guitar Pro</span></button>
@@ -280,7 +354,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         <button className="download" title="Tải về" aria-expanded={panel==='export'} onClick={()=>menu('export')}>
           <Download/><span>Tải về</span><ChevronDown size={14}/>
         </button>
-        {panel==='export' && <section className="popup export">
+        {downloads.content && <AnimatedPopover {...downloads.props} className="popup export">
           <h2>Tải về</h2>
           {loaded ? <>
             <button disabled={exporting} onClick={()=>exportScore('expressive-midi')}>MIDI · Expressive</button>
@@ -313,7 +387,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
           <h2>Từng bè MIDI</h2>
           {score.meta.stems.map((name,i)=><a key={i} download onClick={authorizedDownload}
             href={score.base+'stems/track_'+String(i+1).padStart(3,'0')+'.mid'}>{i+1} · {name}</a>)}
-        </section>}
+        </AnimatedPopover>}
       </div>
     </header>}
     {editing && loaded ? <HitlSplitEditor score={score} apiKey={loaded.key} saving={setSaving}
@@ -327,8 +401,21 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
     </HitlSplitEditor> : <CleanSheetView score={score} title={title} composer={composer} clock={clock} zoom={zoom}
       report={setSheet} pageChange={setPages} pageSvg={setSvg} seek={t=>engine.seek(t)}/>}
-    {roll && !editing && <PianoRollCanvas engine={engine} clock={clock}/>}
-    {message && <Status text={message} loading={!error && message.startsWith('Đang')}/>}
+    {!editing && <div className="rollDock">
+      <button className="fold" title={roll?'Ẩn Piano Roll':'Hiện Piano Roll'} aria-expanded={roll}
+        onClick={()=>showRoll(!roll)}><ChevronDown/></button>
+      {rollPresence.content && <div className="rollSlide" {...rollPresence.props}>
+        <div><PianoRollCanvas engine={engine} clock={clock} open={roll}/></div>
+      </div>}
+    </div>}
+    {hudPresence.content && <AnimatedPopover className="hud" role="status" {...hudPresence.props}>
+      {hudPresence.content}</AnimatedPopover>}
+    {helpPresence.content && <AnimatedModal className="jobPanel help" aria-label="Phím tắt" {...helpPresence.props}
+      onCancel={e=>{e.preventDefault();setHelp(false)}}>
+      <div className="row"><h2>Phím tắt</h2><button onClick={()=>setHelp(false)}>Đóng</button></div>
+      {shortcuts.map(([key,label])=><div className="row" key={key}><kbd>{key}</kbd>{label}</div>)}
+    </AnimatedModal>}
+    {toast.content && <Status motion={toast.props} text={toast.content} loading={!error && toast.content.startsWith('Đang')}/>}
     {engine.counting && <span className="status" ref={countdown}/>}
     {karaoke && !editing && <KaraokeBar clock={clock} sync={score.sync} seek={ms=>engine.seek(ms)}/>}
     <footer>
@@ -340,29 +427,52 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
         <button title="Lặp A–B" aria-pressed={mix.loop} onClick={()=>engine.configure({loop:!mix.loop})}><Repeat2/></button>
       </div>
       <div className="scrubber">
+        {barInput===undefined ? <button ref={badge} className="barBadge" title="Đến ô nhịp"
+          onClick={()=>editBar('')}>Ô {score.timing.bars[Math.max(0,upper(score.timing.bars,clock.time,b=>b.ms)-1)]?.number}</button> :
+          <input className="barInput" autoFocus aria-label="Số ô nhịp" inputMode="numeric" value={barInput}
+            onBlur={()=>editBar(undefined)} onChange={e=>editBar(e.target.value)}
+            onKeyDown={e=>{
+              if(e.key==='Escape') editBar(undefined)
+              if(e.key==='Enter') {
+                const bar=score.timing.bars.find(b=>b.number===barInput.trim())
+                if(bar) {engine.seek(bar.ms);editBar(undefined)}
+                else e.currentTarget.select()
+              }
+            }}/>}
         <output ref={current}>00:00</output>
+        <div className="seekTrack">
+        {tip.content && <AnimatedPopover className="hint seekHint" role="tooltip"
+          style={{left:tip.content.x}} {...tip.props}>{tip.content.text}</AnimatedPopover>}
         <input type="range" aria-label="Tua bản nhạc" min={0} max={Math.ceil(duration)} step={1} defaultValue={0}
-          ref={slider} onInput={e=>engine.seek(+e.currentTarget.value)}/>
+          ref={slider} onPointerLeave={()=>preview(undefined)} onPointerMove={e=>{
+            const {width,left}=e.currentTarget.getBoundingClientRect()
+            const x=e.clientX-left
+            const t=duration*clamp((x-7)/Math.max(1,width-14),0,1)
+            const bars=score.timing.bars
+            const bar=bars[Math.max(0,upper(bars,t,b=>b.ms)-1)]
+            preview({x,text:'Ô '+bar?.number+' · '+timestamp(t)})
+          }} onInput={e=>engine.seek(+e.currentTarget.value)}/>
+        </div>
         <span>{timestamp(duration)}</span>
       </div>
       <div className="tools">
         <meter ref={peak} min="0" max="1" title="Mức âm thanh"/>
         <label className="master" title="Master Volume"><Volume2/>
-          <input type="range" aria-label="Master Volume" min={0} max={250} value={Math.round(mix.volume*100)}
-            style={{'--progress':mix.volume*40+'%'} as React.CSSProperties}
+          <input type="range" aria-label="Master Volume" min={0} max={400} value={Math.round(mix.volume*100)} data-boost={mix.volume>1}
+            style={{'--progress':mix.volume*25+'%'} as React.CSSProperties}
             onChange={e=>engine.configure({volume:+e.target.value/100})}/>
           <output>{Math.round(mix.volume*100)}%</output>
         </label>
-        <label className="speed"><select title="Tốc độ" value={mix.speed} disabled={engine.counting}
+        <label className="speed"><SelectDropdown title="Tốc độ" value={mix.speed} disabled={engine.counting}
           onChange={e=>engine.configure({speed:+e.target.value})}>
-          {[.25,.5,.75,.9,1,1.1,1.25,1.5,1.75,2].map(n=><option key={n} value={n}>{n}×</option>)}
-        </select><ChevronDown size={14}/></label>
+          {speeds.map(n=><option key={n} value={n}>{n}×</option>)}
+        </SelectDropdown><ChevronDown size={14}/></label>
         <button title="Piano Roll" disabled={editing} aria-pressed={roll} onClick={()=>showRoll(!roll)}><Piano/><span>Piano Roll</span></button>
         <button title={score.sync.lyrics.length?'Karaoke':'Bản nhạc không có lời'} aria-pressed={karaoke}
           disabled={editing || !score.sync.lyrics.length} onClick={()=>setKaraoke(!karaoke)}><MicVocal/><span>Karaoke</span></button>
         <button title="Tùy chỉnh" className="tune" aria-expanded={panel==='settings'} onClick={()=>menu('settings')}><SlidersHorizontal/></button>
       </div>
-      {panel==='settings' && <Settings engine={engine} clock={clock} close={()=>open('')}/>}
+      {settings.content && <Settings motion={settings.props} engine={engine} clock={clock} close={()=>open('')}/>}
     </footer>
   </main>
 }

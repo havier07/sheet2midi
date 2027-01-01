@@ -15,6 +15,7 @@ from backend.adapters.local import LocalDiskStorage, SQLiteEventBus, SQLiteJobSt
 from backend.adapters.local.worker import LocalWorkerPool
 from backend.core.config import Settings
 from backend.core.errors import problem
+from backend.core.eta_estimator import EtaEstimator
 from backend.core.rate_limit import TokenBucket
 from backend.pipeline._mei_bridge import _toolkit
 from backend.pipeline.sanitizer import get_musicxml40_schema
@@ -93,7 +94,7 @@ async def invalid_parameters(request: Request, exc: RequestValidationError):
 
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    if request.url.path.startswith("/api/v1/"):
+    if request.url.path.startswith(("/api/v1/", "/api/jobs/")):
         state = request.app.state
         key = state.config.api_key.get_secret_value()
         supplied = request.headers.get("X-API-Key", "")
@@ -114,5 +115,22 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.allowed_origins,
 
 
 @app.get("/api/health")
-def health():
-    return {"status": "ok", "mode": settings.app_mode}
+def health(request: Request):
+    config = request.app.state.config
+
+    def seconds(source, count):
+        return EtaEstimator(config.storage_root, source=source, page_count=count,
+                            cpu_timeout=config.omr_timeout_cpu_sec).snapshot()["total_estimated_seconds"]
+
+    return {"status": "ok", "mode": config.app_mode,
+            "limits": {"max_pages": config.max_pages_per_job, "max_images": config.max_pages_per_job,
+                       "max_upload_bytes": config.max_upload_mb * 1024**2,
+                       "supported_extensions": "mid midi musicxml xml mxl mei abc krn kern mscz mscx gp gp3 gp4 gp5 gpx pdf png jpg jpeg tif tiff webp heic heif".split()},
+            "eta": {"symbolic": seconds("symbolic", 0), "pdf": seconds("pdf", 1),
+                    "image": seconds("png", 1)}}
+
+
+@app.get("/api/jobs/cache-check")
+def cache_check(request: Request, content_hash: str, page_range: str = ""):
+    from .routes_jobs import cache_check as check
+    return check(request, content_hash, page_range)

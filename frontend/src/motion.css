@@ -1,0 +1,108 @@
+:root {
+  --ease-in:cubic-bezier(.16,1,.3,1);
+  --ease-out:cubic-bezier(.4,0,1,1);
+  --menu-in:210ms var(--ease-in);
+  --menu-out:150ms var(--ease-out);
+}
+.popup>.surface,.jobPanel>.surface {max-height:inherit;overflow:auto;border-radius:14px;padding:12px}
+.settings>.surface {padding:14px 19px 18px}
+.jobPanel>.surface {
+  border-radius:18px;padding:var(--dialog-padding,12px 22px 18px);border:1px solid rgba(255,255,255,.09);
+  background:linear-gradient(145deg,#202e46ee,#131e31ed);backdrop-filter:blur(16px)
+}
+.surface {transform-origin:inherit}
+[data-exit=true], [data-exit=true] * {pointer-events:none !important}
+.popup {transform-origin:top left}
+.export {transform-origin:top right}
+.settings {transform-origin:bottom right}
+.choices {
+  position:fixed;z-index:1050;width:max-content;max-width:calc(100vw - 16px);
+  overscroll-behavior:contain;overflow-wrap:anywhere;
+}
+.choices>.surface {padding:5px;border-radius:10px}
+.choices [role=option] {padding:7px 12px;border-radius:6px;cursor:pointer}
+.choices [aria-disabled=true] {opacity:.45;cursor:default}
+.choices [aria-selected=true] {color:var(--mint)}
+.choices [data-active=true],.choices [aria-disabled=false]:hover {background:#ffffff18}
+
+.hint {
+  position:fixed;inset:auto;margin:0;pointer-events:none;z-index:1110;
+  max-width:min(340px,94vw);overflow:visible;overflow-wrap:anywhere;font-size:12px;
+  border:0;background:none;padding:0;color:white;transform-origin:bottom center
+}
+.hint>.surface {background:#0b1322;border:1px solid #ffffff26;
+  padding:5px 9px;box-shadow:0 4px 16px #0004;border-radius:7px}
+@keyframes surfaceIn {from {opacity:0;transform:translateY(6px) scale(.93)} to {opacity:1;transform:none}}
+@keyframes surfaceOut {from {opacity:1;transform:none} to {opacity:0;transform:translateY(4px) scale(.95)}}
+@keyframes modalIn {from {opacity:0;transform:scale(.94)} to {opacity:1;transform:none}}
+@keyframes modalOut {from {opacity:1;transform:none} to {opacity:0;transform:scale(.94)}}
+@keyframes fadeOut {to {opacity:0}}
+@media (prefers-reduced-motion:no-preference) {
+  .surface {animation:surfaceIn var(--menu-in) both}
+  [data-exit=true]>.surface {animation:surfaceOut var(--menu-out) both}
+  .jobPanel[open]>.surface {animation:modalIn 200ms var(--ease-in) both}
+  .jobPanel[open][data-exit=true]>.surface {animation:modalOut var(--menu-out) both}
+  .jobPanel::backdrop {animation:appear 200ms var(--ease-in) both}
+  .jobPanel[data-exit=true]::backdrop {animation:fadeOut var(--menu-out) both}
+}
+
+.rollDock {flex:none;position:relative;background:#20232a;min-height:1px}
+.rollSlide {display:grid;grid-template-rows:1fr}
+.rollSlide>div {min-height:0;overflow:hidden}
+.rollCanvas {cursor:grab;contain:strict}
+button.fold,button.follow {position:absolute;right:16px;color:var(--mint);background:#1a2b3e;
+  border:1px solid #94bcd34d;box-shadow:0 2px 8px #0003;z-index:1;min-height:22px}
+button.fold {top:-21px;border-radius:10px 10px 0 0;padding:0 10px}
+.fold[aria-expanded=false] svg {transform:rotate(180deg)}
+button.follow {bottom:12px;border-radius:50px;padding:6px 14px}
+button.follow[hidden] {display:none}
+@keyframes slideIn {from {grid-template-rows:0fr} to {grid-template-rows:1fr}}
+@keyframes slideOut {from {grid-template-rows:1fr} to {grid-template-rows:0fr}}
+@media(prefers-reduced-motion:no-preference) {
+  .fold svg {transition:transform 280ms cubic-bezier(.22,1,.36,1)}
+  .rollSlide {animation:slideIn 280ms cubic-bezier(.22,1,.36,1) both}
+  .rollSlide[data-exit=true] {animation-name:slideOut}
+}
+.seekTrack {flex:1;min-width:0;position:relative;display:flex}
+.hint.seekHint {position:absolute;bottom:100%;white-space:nowrap;translate:-50% 0;max-width:none}
+.scrubber .barBadge,.scrubber .barInput {white-space:nowrap;border-radius:7px;background:#ffffff0e;
+  color:var(--mint);font-size:12px;padding:4px 7px;min-height:25px;min-width:38px;border:1px solid #fff1}
+.scrubber .barInput {width:54px}
+.hud {position:fixed;top:42%;left:50%;translate:-50% -50%;z-index:30;pointer-events:none}
+.hud>.surface {color:white;background:#0d1b2fcc;border:1px solid #ffffff26;backdrop-filter:blur(16px);
+  padding:12px 18px;border-radius:18px;box-shadow:0 6px 28px #0002;font-weight:600}
+.help kbd {color:var(--mint)}
+.master input[data-boost=true] {--rail:linear-gradient(90deg,#39bcae,var(--mint) 25%,#e6ad57 25%,#ffd18a var(--progress),#42516a var(--progress))}
+.master input[data-boost=true]::-webkit-slider-thumb {border-color:#ffd18a}
+.master input[data-boost=true]::-moz-range-thumb {border-color:#ffd18a}
+.master input[data-boost=true]+output {color:#ffd18a}
+button.switch,button.checkBox {display:inline-flex;flex:none;padding:2px;justify-content:start;min-width:0;
+  min-height:0;width:36px;height:21px;border-radius:20px;background:#40506a;border:1px solid #fff2}
+.switch:before {content:"";width:15px;height:15px;background:white;border-radius:50%;box-shadow:0 1px 4px #1115}
+.switch[aria-checked=true]:before {transform:translateX(15px)}
+button.checkBox {width:21px;border-radius:6px}
+.checkBox path {stroke:#082f31;fill:none;stroke-width:2;stroke-dasharray:1;stroke-dashoffset:1}
+.checkBox[aria-checked=true] path {stroke-dashoffset:0}
+button:is(.switch,.checkBox)[aria-checked=true] {background:#19baa5;box-shadow:0 0 12px #19baa54a}
+button:is(.switch,.checkBox):focus-visible {outline:2px solid var(--mint);outline-offset:3px}
+@media(prefers-reduced-motion:no-preference) {
+  .switch:before {transition:transform 220ms cubic-bezier(.34,1.56,.64,1)}
+  .checkBox path {transition:stroke-dashoffset .2s}
+}
+
+.jobPanel li small {margin:0;font-size:11px;white-space:nowrap}
+.jobPanel .filename {min-width:0;display:block}
+.filename i {display:inline-block;font-style:normal;transition:transform .38s ease-out}
+@media(prefers-reduced-motion:no-preference) {
+  .filename.overflow {mask-image:linear-gradient(90deg,transparent,black 4%,black 96%,transparent)}
+  .filename.overflow i {transform:translateX(var(--travel));transition:transform var(--duration) linear .2s}
+  .preflight {animation:surfaceIn var(--menu-in) both;transform-origin:top}
+}
+.preflight {padding:10px 12px;background:#0c1627a8;border:1px solid #76efd222;color:var(--mint);
+  font-size:13px;line-height:1.65;border-radius:10px}
+.preflight .warning {color:#ffd28e}
+.jobPanel .preflight [role=alert] {padding:4px 8px}
+.advanced summary {cursor:pointer;color:#c2cee1;font-size:13px;padding:6px 0}
+.jobPanel .advanced input {display:block;width:100%;border:0;background:#0c1627;padding:9px;border-radius:6px;
+  margin:5px 0;color:inherit}
+.row.submit {justify-content:flex-end}

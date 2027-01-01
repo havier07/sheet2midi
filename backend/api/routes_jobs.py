@@ -66,6 +66,41 @@ def presign(request: Request, data: PresignRequest):
     return state.storage.presign(data.content_length, data.sha256)
 
 
+def page_indices(value, limit):
+    if not isinstance(value, str) or len(value) > 1024:
+        reject()
+    result = []
+    for group in value.split(",") if value.strip() else []:
+        match = re.fullmatch(r"\s*([1-9][0-9]{0,6})(?:\s*-\s*([1-9][0-9]{0,6}))?\s*", group)
+        if not match:
+            reject()
+        first, last = int(match[1]), int(match[2] or match[1])
+        if first > last or (result and first <= result[-1]+1):
+            reject()
+        if len(result) + last-first+1 > limit:
+            reject("E105", 413)
+        result.extend(range(first-1, last))
+    return result
+
+
+def upload_hash(pages, direct):
+    hashes = [item.sha256 if direct else hashlib.sha256(item).hexdigest() for item in pages]
+    if len(hashes) == 1:
+        return hashes[0]
+    return hashlib.sha256(bytes.fromhex("".join(hashes))).hexdigest()
+
+
+@router.get("/cache-check")
+def cache_check(request: Request, content_hash: str, page_range: str = ""):
+    if not re.fullmatch("[a-fA-F0-9]{64}", content_hash):
+        reject()
+    state = request.app.state
+    indices = page_indices(page_range, state.config.max_pages_per_job)
+    hit = state.jobs.cached_upload(content_hash.lower() + str(indices))
+    return Response(json.dumps({"cache_hit": hit}), media_type="application/json",
+                    headers={"Cache-Control": "no-store"})
+
+
 def prepare(pages, multi, corners, options, webhook, direct=False):
     try:
         kinds = ["direct"] if direct else [detect_format(data) for data in pages]
@@ -139,7 +174,7 @@ async def submit(request: Request):
         reject()
     async with upload_form(request, config.max_pages_per_job, limit) as form:
         if set(form) - {"file", "files[]", "upload_key", "filename", "manual_corners",
-                        "compiler_options", "webhook_url"}:
+                        "compiler_options", "webhook_url", "page_range"}:
             reject()
         single, multi = form.getlist("file"), form.getlist("files[]")
         files = single or multi
@@ -169,16 +204,25 @@ async def submit(request: Request):
             options = json.loads(form.get("compiler_options", "{}"))
         except (TypeError, ValueError, RecursionError):
             reject()
+        indices = page_indices(form.get("page_range", ""), config.max_pages_per_job)
         webhook = form.get("webhook_url")
         if webhook and not isinstance(webhook, str):
             reject()
     kind, digest = await asyncio.to_thread(prepare, pages, bool(multi), corners, options, webhook, bool(direct))
+    lookup = None
+    if not options and corners is None:
+        lookup = await asyncio.to_thread(upload_hash, pages, bool(direct)) + str(indices)
+    if indices:
+        if len(pages) != 1 or kind not in {"pdf", "direct"}:
+            reject()
+        digest = hashlib.sha256((digest + "/pages/" + str(indices)).encode()).hexdigest()
+        options = {**options, "_pdf_indices": indices}
     if webhook and not config.webhook_secret.get_secret_value():
         reject()
     try:
         filename = filename.replace("\\", "/").split("/")[-1]
         job, created = await asyncio.to_thread(state.jobs.create_or_get, digest, key,
-                                               original_filename=filename)
+                                               original_filename=filename, upload_lookup=lookup)
     except ValueError:
         reject("E106", 409)
     jid = job.job_id

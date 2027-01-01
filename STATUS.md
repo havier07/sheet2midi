@@ -1,6 +1,24 @@
-# Sheet2Midi · OPT-5 · 01/01/2027
+# Sheet2Midi · UI-1 · 01/01/2027
 
 [Nhật ký S0–S5B](docs/history/status_archive_s0_s5b.md) · [OPT-1–3](docs/history/status_archive_opt1_opt3.md) · [Đối chứng OPT-4](tmp_out/opt4/comparison.json) · [Đối chiếu OPT-5](tmp_out/opt5/comparison.json)
+
+## UI-1 · Studio và kiểm tra trước khi nhập · 01/01/2027
+
+**Piano Roll** · Bản cũ có cây chỉ mục theo cao độ nhưng dùng hai đồng hồ khác nhau cho cuộn và con trỏ. Lệnh tua của Spessa gửi bất đồng bộ sang worklet. Sau khi AudioContext chạy, giữ mốc phát cho đến khi nhận đúng vị trí, giới hạn hiệu chỉnh pha theo thời gian khung hình, đặt lại khi tua hoặc đổi vòng. Cùng một vị trí điều khiển cuộn và playhead. Tìm nhị phân theo trường độ tối đa của mỗi hàng, bỏ nhánh đã hết nốt, vẽ theo màu, lưu nền và phím vào canvas phụ.
+
+| Chrome 1280 × 800 | FPS cũ | FPS cuối | Sai lệch bước lớn nhất khi bắt đầu |
+|---|---:|---:|---:|
+| g04 | 59,95 | 60,03 | 0,78 ms |
+| g06 | 58,76 | 59,98 | 0,86 ms |
+| 13.440 sự kiện | 54,99 | 60,13 | 0,95 ms |
+
+Ba lần đo mẫu lớn sau sửa đạt 59,93 / 59,72 / 60,13 FPS. Lần cuối luồng chính báo 60 FPS, phân vị 95 thời gian nhận phản hồi worker 12,8 ms. Có khoảng cách giữa hai phản hồi lên tới 34 ms. Không ghi nhận bước lùi hay bước nhảy 544 ms trước đây trong kiểm thử khởi động. Kiểm thử bằng timestamp ở 60/120 Hz và hình học tại DPR 1/1,25/1,5/2. Chưa thử trên màn hình 120 Hz vật lý.
+
+**Giao diện và âm thanh** · Kéo lưới để pan, tua trên thước, F bám lại, P thu gọn. Giữ dialog trên lớp trên cùng suốt lúc thoát, tách bề mặt chuyển động khỏi vỏ định vị. Kiểm tra getAnimations() lúc vào và ra, reduced motion, phím tắt, HUD, nhảy ô và hiển thị trên desktop/mobile. Web Audio kiểm tra mức 400%, tỉ lệ nén 20, trần soft-clip 0,933, IR 2,2 giây và bass +3 dB. WAV bản gốc giữ đường xuất riêng.
+
+**Nhập tệp** · API health cung cấp giới hạn và ETA. Cache tra SHA-256 theo thứ tự tệp và khoảng trang, chỉ báo trúng cho tác vụ hoàn tất với tùy chọn mặc định. Tác vụ cũ có thể cần gửi lại một lần để tạo ánh xạ. Kiểm thử HTTP cache hit 14,9 ms trên localhost. Quét TypeScript 5 PDF thật mất 6,26–13,95 ms/tệp. PDF có ObjStm, cập nhật gia tăng hoặc lớn hơn 4 MiB trả số trang chưa xác định. PDFium trong worker kiểm tra phạm vi trang đã chọn. 10/10 trang đầu và cuối của 5 PDF khớp từng pixel sau tách khi render cùng tỷ lệ 0,5. Chưa chạy dịch vụ cloud thật.
+
+**Kiểm thử** · [Pytest toàn repo](tmp_out/session1-pytest.log) đạt 538/538 trong 177,19 s. Sau khi bổ sung ca multipart, bộ API, PDF, cloud và OMR liên quan đạt 99/99. QA benchmark đạt 14/14. CLI g06.musicxml có 7 sự kiện, PPQN 960, sai lệch 0 ms. [Build TypeScript và Vite](tmp_out/session1-build.log) đạt. [Node](tmp_out/session1-node.log) đạt 20/20. Chrome đạt motion, studio, print, test:s2b, S3, S4C và S5A. S5A từ ArrowUp tới âm thanh 35,7 ms, tới SVG 47,6 ms. S4C đợi trạng thái mở để không nhầm menu đang thoát với menu có thể bấm.
 
 ## Cảm Ơn Người Đã Thức Cùng Tôi và Waiting For Love
 

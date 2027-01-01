@@ -28,6 +28,10 @@ page.on('console',m=>{
 page.on('response',r=>{if (r.status()>=400) console.log('HTTP',r.status(),r.url())})
 await page.addInitScript(()=>{
   window.framesDrawn=[]
+  window.renderSamples=[]
+  window.transport=[]
+  let sent=0
+
   const create=AudioContext.prototype.createDynamicsCompressor
   AudioContext.prototype.createDynamicsCompressor=function(){
     return window.limiter=create.call(this)
@@ -38,10 +42,20 @@ await page.addInitScript(()=>{
     return connect.apply(this,args)
   }
   window.Worker=class extends Worker {
+    postMessage(data,...args) {
+      if(data?.ms!==undefined) {
+        sent=performance.now()
+        window.transport.push([document.timeline.currentTime,data.ms,data.left,document.querySelector('.play')?.title])
+      }
+      return super.postMessage(data,...args)
+    }
     constructor(...args) {
       super(...args)
       this.addEventListener('message',({data})=>{
-        if (data==='drawn') window.framesDrawn.push(performance.now())
+        if (data==='drawn') {
+          window.framesDrawn.push(performance.now())
+          window.renderSamples.push(performance.now()-sent)
+        }
       })
     }
   }
@@ -62,10 +76,24 @@ async function position(ms) {
   await page.waitForFunction(ms=>Math.abs(+document.querySelector('.scrubber input').value-ms)<1,ms)
 }
 async function bench(id) {
+  await position(0)
+  await page.evaluate(()=>window.transport.length=0)
   await button('Phát').click()
   await button('Tạm dừng').waitFor()
   await wait(450)
-  await page.evaluate(()=>window.framesDrawn.length=0)
+  const raw=await page.evaluate(()=>window.transport)
+  // Resizing or seeking while the bank loads can redraw the paused canvas.
+  // Check all positions, then compare frame deltas only during playback.
+  const samples=raw.filter(s=>s[3]==='Tạm dừng')
+  assert.ok(raw.every(s=>s[3]==='Tạm dừng' || Math.abs(s[1])<100),JSON.stringify(raw.slice(0,6)))
+  assert.ok(samples.length>3)
+  const rate=Number(await page.locator('.speed select').inputValue())
+  const residuals=samples.slice(1).map(([t,ms],i)=>Math.abs(ms-samples[i][1]-(t-samples[i][0])*rate))
+  const jump=Math.max(...residuals)
+  console.log('startup ms',samples[0][1],'max step residual',jump)
+  assert.ok(Math.abs(samples[0][1])<100 && jump<100,JSON.stringify(samples.slice(0,8)))
+  assert.ok(samples.slice(1).every((s,i)=>s[1]>=samples[i][1]))
+  await page.evaluate(()=>{window.framesDrawn.length=0;window.renderSamples.length=0})
   await wait(2350)
   const fps=await page.evaluate(()=>{
     const t=window.framesDrawn
@@ -73,7 +101,7 @@ async function bench(id) {
   })
   console.log(id,'worker FPS',fps.toFixed(2),await page.evaluate(()=>{
     const t=window.framesDrawn
-    return {n:t.length,gaps:t.slice(1).map((v,i)=>Math.round(v-t[i])).filter(x=>x>24).slice(0,20),
+    return {n:t.length,p95ms:window.renderSamples.sort((a,b)=>a-b)[Math.floor(t.length*.95)],gaps:t.slice(1).map((v,i)=>Math.round(v-t[i])).filter(x=>x>24).slice(0,20),
       raf:document.querySelector('.fps').textContent,ms:document.querySelector('.scrubber input').value}
   }))
   measurements.push({id,fps})
@@ -107,14 +135,23 @@ try {
     await position(0)
     const b=await roll.boundingBox()
     const px=f=>b.x+48+(b.width-48)*f
-    // Click the body of a note. The cursor should snap to its exact attack.
+    // Clicking or panning on a note must leave the cursor alone.
     const pitches=sync.events.map(n=>n.pitch)
     const min=Math.min(...pitches), max=Math.max(...pitches)
     const height=Math.min(15,(b.height-21)/Math.max(12,max-min+5))
     const y=b.y+21+(b.height-21)/2+((max+min)/2-last.pitch)*height
     await page.mouse.click(px(.9),y)
-    await position(last.start_ms)
-    assert.equal(await page.locator('g.note.active[id="'+last.mei_xml_id+'"]').count(),1)
+    await wait(75)
+    await position(0)
+    await page.mouse.move(px(.7),y)
+    await page.mouse.down()
+    await page.mouse.move(px(.4),y,{steps:5})
+    await page.mouse.up()
+    await position(0)
+    await page.locator('.follow').waitFor()
+    await page.keyboard.press('f')
+    await page.locator('.follow').waitFor({state:'hidden'})
+    await wait(300)
     await page.mouse.move(px(.2),b.y+8)
     await page.mouse.down()
     await page.mouse.move(px(.75),b.y+8,{steps:8})
@@ -127,7 +164,7 @@ try {
     assert.deepEqual(await page.evaluate(()=>[Math.round(window.master.gain.value*100),window.limiter.ratio.value]),[180,20])
     const volume=page.getByLabel('Master Volume')
     await volume.press('End')
-    await page.waitForFunction(()=>window.master.gain.value>2.49)
+    await page.waitForFunction(()=>window.master.gain.value>3.99)
     await volume.press('Home')
     await page.waitForFunction(()=>window.master.gain.value<.01)
   }
@@ -137,6 +174,8 @@ try {
   await button('Phóng to dọc').click()
   await button('Phóng to ngang').click()
   await button('Piano Roll').click()
+  assert.equal(await roll.count(),1)
+  await roll.waitFor({state:'detached'})
   assert.equal(await roll.count(),0)
   await button('Piano Roll').click()
   await page.setViewportSize({width:390,height:720})

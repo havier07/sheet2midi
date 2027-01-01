@@ -1,3 +1,4 @@
+import { SelectDropdown } from './SelectDropdown'
 import { useEffect, useMemo, useState } from 'react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import { upper, type Lyric, type SyncMap } from '../player/score'
@@ -43,9 +44,9 @@ export default function KaraokeBar({sync,clock,seek}: {sync: SyncMap; clock: Aud
   }
   return <aside className="karaoke">
     <small>Lời {line[0].verse}</small>
-    {layers.length > 1 && <select aria-label="Tầng lời" value={role}
+    {layers.length > 1 && <SelectDropdown aria-label="Tầng lời" value={role}
       onChange={e => setRole(e.target.value as Lyric['line_role'])}>
-      {layers.map(k => <option key={k} value={k}>{roles[k]}</option>)}</select>}
+      {layers.map(k => <option key={k} value={k}>{roles[k]}</option>)}</SelectDropdown>}
     <section>{words(line)}{lines[index+1] && words(lines[index+1])}</section>
   </aside>
 }

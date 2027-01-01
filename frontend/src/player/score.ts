@@ -71,7 +71,7 @@ export interface Timeline {
   stems: string[]
 }
 export interface Track { channel: number; name: string; color: string; program: number }
-export interface Beat { ms: number; accent: boolean }
+export interface Beat { ms: number; accent: boolean; subdivision?:boolean }
 export const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
 
 export function upper<T>(array: readonly T[], time: number, key: (v: T) => number) {
@@ -97,7 +97,7 @@ export function timing(sync: Pick<SyncMap, 'ppqn'|'tempo_map'>, meta: Timeline) 
     const t = tempos[Math.max(0, upper(tempos, tick, t => t.tick) - 1)]
     return (t.elapsed + (tick - t.tick) * t.us_per_qn) / (1000 * ppqn)
   }
-  const beats: Beat[] = []
+  const beats: Beat[] = [], subdivided: Beat[] = []
   const bars = meta.bars.map((bar, i) => {
     const end = meta.bars[i+1]?.tick ?? meta.end
     const sig = meta.time_signatures[upper(meta.time_signatures, bar.tick, s => s.tick) - 1]
@@ -108,15 +108,24 @@ export function timing(sync: Pick<SyncMap, 'ppqn'|'tempo_map'>, meta: Timeline) 
     let tick = bar.tick
     for (let j = 0; tick < end; j++) {
       beats.push({ms: at(tick), accent: j === 0})
-      const previous = tick
-      tick += step
-      for (const [start, stop] of meta.gaps) {
-        if (previous < start && tick >= start) tick += stop - start
+      subdivided.push(beats[beats.length-1])
+      const parts=group===3?3:2
+      const advance=(offset:number)=>{
+        let next=tick+offset
+        for (const [start, stop] of meta.gaps) {
+          if (tick < start && next >= start) next += stop - start
+        }
+        return next
       }
+      for(let k=1;k<parts;k++) {
+        const sub=advance(step*k/parts)
+        if(sub<end) subdivided.push({ms:at(sub),accent:false,subdivision:true})
+      }
+      tick=advance(step)
     }
     return {...bar, ms: at(bar.tick), endMs: at(end), count, stepMs: step * tempos[upper(tempos, bar.tick, t => t.tick)-1].step}
   })
-  return {bars, tempos, beats, duration: at(meta.end)}
+  return {bars, tempos, beats, subdivided, duration: at(meta.end)}
 }
 export type Timing = ReturnType<typeof timing>
 export const palette = ['#008976','#bf4568','#6656ce','#b45c18','#117cc6','#9f489d']
