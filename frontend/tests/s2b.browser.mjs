@@ -48,7 +48,7 @@ await page.addInitScript(()=>{
     postMessage(data,...args) {
       if(data?.ms!==undefined) {
         sent=performance.now()
-        window.transport.push([document.timeline.currentTime,data.ms,data.left,document.querySelector('.play')?.title])
+        window.transport.push([document.timeline.currentTime,data.ms,data.left,document.querySelector('.play')?.getAttribute('aria-label')])
       }
       return super.postMessage(data,...args)
     }
@@ -63,7 +63,7 @@ await page.addInitScript(()=>{
     }
   }
 })
-const button=title=>page.getByTitle(title,{exact:true})
+const button=title=>page.getByRole('button',{name:title,exact:true})
 const roll=page.locator('.rollCanvas')
 const wait=ms=>page.waitForTimeout(ms)
 const screenshot=async name=>{
@@ -90,7 +90,7 @@ async function bench(id) {
   const samples=raw.filter(s=>s[3]==='Tạm dừng')
   assert.ok(raw.every(s=>s[3]==='Tạm dừng' || Math.abs(s[1])<100),JSON.stringify(raw.slice(0,6)))
   assert.ok(samples.length>3)
-  const rate=Number(await page.locator('.speed select').inputValue())
+  const rate=Number(await page.locator('.speed>button').getAttribute('value'))
   const residuals=samples.slice(1).map(([t,ms],i)=>Math.abs(ms-samples[i][1]-(t-samples[i][0])*rate))
   const jump=Math.max(...residuals)
   console.log('startup ms',samples[0][1],'max step residual',jump)
@@ -162,9 +162,13 @@ try {
     await position(last.end_ms*.75)
     await screenshot(id)
     await button('Về đầu').click()
-    if (id==='g06') await button('Tốc độ').selectOption('0.25')
+    if (id==='g06') {
+      await button('Tốc độ').click()
+      await button('0.25×').click()
+      await page.keyboard.press('Escape')
+    }
     await bench(id)
-    assert.deepEqual(await page.evaluate(()=>[Math.round(window.master.gain.value*100),window.limiter.ratio.value]),[180,20])
+    assert.deepEqual(await page.evaluate(()=>[Math.round(window.master.gain.value*100),window.limiter.ratio.value]),[id==='g04'?180:0,20])
     const volume=page.getByLabel('Master Volume')
     await volume.press('End')
     await page.waitForFunction(()=>window.master.gain.value>3.99)
@@ -172,7 +176,7 @@ try {
     await page.waitForFunction(()=>window.master.gain.value<.01)
   }
   await button('Tùy chỉnh').click()
-  await page.getByTitle(/Solo .* 9$/).click()
+  await page.getByRole('button',{name:/Solo .* 9$/,exact:true}).click()
   await button('Đóng').click()
   await button('Phóng to dọc').click()
   await button('Phóng to ngang').click()
@@ -250,6 +254,9 @@ try {
   await page.route('**/sandbox/long/timeline.json',r=>r.fulfill({json:meta}))
   await page.goto(base)
   await open('long')
+  await button('Tốc độ').click()
+  await button('1×').click()
+  await page.keyboard.press('Escape')
   await bench(sync.events.length+' events')
   await page.addInitScript(()=>{HTMLCanvasElement.prototype.transferControlToOffscreen=undefined})
   await page.goto(base)

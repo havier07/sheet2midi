@@ -122,10 +122,10 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
       <div className="libraryList">
         {warning}
         {shown.map(s=><div className="quickScore" key={s.job_id}>
-          <button onClick={()=>load(s)}><span>{s.title}</span>
+          <button onClick={()=>load(s)}><Filename name={s.title}/>
             <small>{s.is_stale?'Bản cũ · ':s.version>1?'Đã sửa · ':''}{size(s.disk_bytes)}</small>
             {s.job_id===id && <Check/>}</button>
-          <button title={'Xóa '+s.title} className="danger" onClick={()=>ask({items:[s]})}><Trash2/></button>
+          <button data-tooltip aria-label={'Xóa '+s.title} className="danger" onClick={()=>ask({items:[s]})}><Trash2/></button>
         </div>)}
         <h2>Bản nhạc mẫu</h2>
         {Object.entries(pieces).filter(([,name])=>matches(name)).map(([key,name])=>
@@ -136,7 +136,7 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
     </AnimatedPopover>}
     {modal.content && <AnimatedModal className="jobPanel cacheManager" aria-label="Quản lý bộ đệm" {...modal.props}
       onCancel={e=>{e.preventDefault();if(!busy) manage(false)}}>
-      <div className="row"><h2>Quản lý bộ đệm</h2><button title="Đóng" disabled={busy} onClick={()=>manage(false)}><X/></button></div>
+      <div className="row"><h2>Quản lý bộ đệm</h2><button data-tooltip aria-label="Đóng" disabled={busy} onClick={()=>manage(false)}><X/></button></div>
       <div className="summary"><HardDrive/>{summary} · {stale.length} bản cũ</div>
       <div className="row">{input}
         <SelectDropdown aria-label="Sắp xếp" value={order} onChange={e=>sort(e.target.value)}>
@@ -156,7 +156,7 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
               <input autoFocus aria-label="Tên bản nhạc" maxLength={160} value={draft} onChange={e=>write(e.target.value)}
                 onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();start('')}}}/>
               <button disabled={!draft.trim()||busy}>Lưu</button><button type="button" onClick={()=>start('')}>Hủy</button>
-            </form>:<strong>{s.title}</strong>}
+            </form>:<strong><Filename name={s.title}/></strong>}
             <Filename name={s.filename}/>
             <small>{s.source_type}{s.page_count?' · '+s.page_count+' trang':''}{s.page_range?' ('+s.page_range+')':''} · {date.format(new Date(s.created_at))}</small>
           </div>
@@ -164,8 +164,8 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
             {s.job_id===id && <b>Đang mở</b>}{s.is_stale && <em>Bản cũ</em>}</div>
           <div className="scoreActions">
             <button disabled={busy} onClick={()=>load(s)}>Mở</button>
-            <button title="Đổi tên" disabled={busy} onClick={()=>{start(s.job_id);write(s.title)}}><Pencil/></button>
-            <button title="Xóa" className="danger" disabled={busy} onClick={()=>ask({items:[s]})}><Trash2/></button>
+            <button data-tooltip aria-label="Đổi tên" disabled={busy} onClick={()=>{start(s.job_id);write(s.title)}}><Pencil/></button>
+            <button data-tooltip aria-label="Xóa" className="danger" disabled={busy} onClick={()=>ask({items:[s]})}><Trash2/></button>
           </div>
         </div>)}
       </div>

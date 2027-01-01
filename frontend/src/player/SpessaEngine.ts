@@ -1,3 +1,4 @@
+import {loadMix,saveMix} from '../preferences'
 import { createProcessing, type AudioSettings } from '../audio/processing'
 import type { Sequencer, WorkletSynthesizer } from 'spessasynth_lib'
 import processor from 'spessasynth_lib/dist/spessasynth_processor.min.js?url'
@@ -9,6 +10,7 @@ export interface Mix extends AudioSettings {
   solo: Set<number>
   transpose: number
   speed: number
+  resumeVolume:number
   subdivision:boolean
   metronome: boolean
   count: number
@@ -59,8 +61,7 @@ export class SpessaEngine {
   private auditionRequest=0
   constructor(public score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
     this.ctx=unlocked
-    this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:1.8,
-      preset:"standard",reverb:0,bassBoost:false,subdivision:false,metronome:false, count:0, loop:false, a:0, b:score.timing.bars.length-1}
+    this.mix = {muted:new Set(),solo:new Set(),...loadMix(score.id,score.timing.bars.length-1)}
   }
   get counting() { return !!this.countUntil }
   get start() { return this.mix.loop ? this.score.timing.bars[this.mix.a].ms : 0 }
@@ -121,9 +122,6 @@ export class SpessaEngine {
       this.position = this.score.timing.duration
       this.cancelClicks()
       this.notify()
-    })
-    seq.eventHandler.addEvent('timeChange','beat', () => {
-      this.last = -Infinity
     })
     await this.loadSong()
   }
@@ -248,7 +246,10 @@ export class SpessaEngine {
     this.clicks.clear()
   }
   private schedule(ms: number, beats: Beat[], ctx: AudioContext) {
-    if (ms < this.last || ms - this.last > 250) this.clickIndex = upper(beats, ms - 35, b => b.ms)
+    // Worklet timeChange acknowledgements can arrive after the first click.
+    // Explicit seeks already reset last. Only a wrap or a long stall needs a new index.
+    if (ms < this.last-35*this.mix.speed || ms - this.last > 250*this.mix.speed)
+      this.clickIndex = upper(beats, ms - 35*this.mix.speed, b => b.ms)
     this.last = ms
     const limit = this.mix.loop ? this.score.timing.bars[this.mix.b].endMs : Infinity
     while (this.clickIndex < beats.length) {
@@ -279,8 +280,8 @@ export class SpessaEngine {
       }
     }
     const floor=this.playing && !this.counting ? this.startFloor : undefined
-    if(floor!==undefined && ms-floor>500) this.startFloor=undefined
-    return {ctx, ms, playing:this.playing, floor}
+    if(floor!==undefined && ms-floor>750*this.mix.speed) this.startFloor=undefined
+    return {ctx, ms, playing:this.playing, floor, speed:this.mix.speed}
   }
   // The roll owns the smoothed frame while mounted. Other views use the compensated clock.
   visualTime?:number
@@ -318,9 +319,18 @@ export class SpessaEngine {
   configure(changes: Partial<Mix>) {
     const old = this.mix
     this.mix = {...old,...changes}
-    this.mix.speed = clamp(this.mix.speed,.25,2)
+    this.mix.speed = !this.counting && Number.isFinite(this.mix.speed) ? clamp(this.mix.speed,.25,4) : old.speed
+    if(old.speed!==this.mix.speed) {
+      this.transportRevision++
+      if(this.anchor && this.ctx) {
+        const now=this.ctx.currentTime
+        this.anchor={time:now,ms:this.anchor.ms+(now-this.anchor.time)*1000*old.speed}
+      }
+    }
     this.mix.volume = clamp(this.mix.volume,0,4)
+    if(this.mix.volume) this.mix.resumeVolume=this.mix.volume
     this.mix.transpose = clamp(Math.round(this.mix.transpose),-12,12)
+    saveMix(this.score.id,this.mix)
     if (old.loop !== this.mix.loop || (this.mix.loop && (old.a !== this.mix.a || old.b !== this.mix.b))) {
       if (this.counting) this.pause()
       this.position = this.mix.loop ? this.start : this.read().ms

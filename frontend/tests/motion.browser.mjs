@@ -21,19 +21,23 @@ try {
         open:shell.matches('dialog')?shell.open:true})
     },true)
   })
+  await page.route('**/api/jobs/cache',route=>route.fulfill({json:{items:[],total_bytes:0}}))
+  await page.route('**/api/health',route=>route.fulfill({json:{}}))
   await page.goto(server.resolvedUrls.local[0])
   await page.locator('.engraving svg').first().waitFor()
   await page.locator('.openJob').hover()
   await page.getByRole('tooltip').waitFor()
   await page.locator('.brand').first().hover()
   await page.locator('.hint').waitFor({state:'detached'})
-  const speed=page.locator('.speed select')
+  const speed=page.locator('.speed>button')
   await speed.click()
-  await page.locator('.choices').waitFor()
-  await page.keyboard.press('ArrowUp')
-  await page.keyboard.press('Enter')
-  assert.equal(await speed.inputValue(),'0.9')
-  await page.locator('.choices').waitFor({state:'detached'})
+  await page.locator('.speedMenu input[type=number]').press('ArrowDown')
+  await page.locator('.speedMenu input[type=number]').press('Enter')
+  assert.equal(await speed.getAttribute('value'),'0.99')
+  await page.getByRole('button',{name:'0.9×',exact:true}).click()
+  assert.equal(await speed.getAttribute('value'),'0.9')
+  await page.keyboard.press('Escape')
+  await page.locator('.speedMenu').waitFor({state:'detached'})
   await page.locator('.tune').click()
   const count=page.locator('.settings').getByLabel('Đếm vào',{exact:true})
   await count.click()
@@ -57,7 +61,7 @@ try {
     await page.locator(box).waitFor({state:'detached'})
   }
   const motions=await page.evaluate(()=>window.motions)
-  for(const name of ['library','export','settings','choices','jobPanel','hint','status']) {
+  for(const name of ['speedMenu','library','export','settings','choices','jobPanel','hint','status']) {
     for(const phase of ['In','Out']) {
       const expected=(name==='jobPanel'?'modal':'surface')+phase
       const match=motions.find(m=>m.classes.includes(name) && m.name===expected)
@@ -84,14 +88,14 @@ try {
     assert.equal(await page.locator('html').getAttribute('data-motion'),value)
     await speed.click()
     await page.waitForFunction(name=>{
-      const el=document.querySelector('.choices>.surface')
+      const el=document.querySelector('.speedMenu>.surface')
       if(!el) return false
       const style=getComputedStyle(el)
       return style.animationName===name && +style.opacity>.05 && +style.opacity<.95 &&
         (name==='fadeIn'?style.transform==='none' && style.animationDuration==='0.15s':style.transform!=='none')
     },animation)
     await page.keyboard.press('Escape')
-    await page.locator('.choices').waitFor({state:'detached'})
+    await page.locator('.speedMenu').waitFor({state:'detached'})
   }
   await page.reload()
   assert.equal(await page.locator('html').getAttribute('data-motion'),'minimal')

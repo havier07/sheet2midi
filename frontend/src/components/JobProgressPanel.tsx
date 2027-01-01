@@ -68,7 +68,7 @@ function Timing({event}:{event:Progress}) {
     <div ref={list} className="jobPhases">{rows.map((row,i)=>
       <div key={i} data-status={row.status}>
         <span>{row.label}</span>
-        <span className="timeBadge" title={row.status==='running'?'Dự kiến '+duration(row.estimated_seconds):undefined}>
+        <span className="timeBadge" data-tooltip aria-label={row.status==='running'?'Dự kiến '+duration(row.estimated_seconds):undefined}>
           {badge(row,delta)}
         </span>
       </div>)}</div>
@@ -226,7 +226,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
     onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
     onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files)}}>
     <div className="row"><h2>Nhập bản nhạc</h2>
-      <button disabled={busy} title="Đóng" onClick={dismiss}><X/></button></div>
+      <button disabled={busy} data-tooltip aria-label="Đóng" onClick={dismiss}><X/></button></div>
     <input hidden multiple type="file" ref={input} onChange={e=>{choose(e.target.files);e.target.value=''}}/>
     {!busy && <button className="fileZone" onClick={()=>input.current?.click()}>
       <FileUp/>Chọn hoặc thả một bản nhạc hay nhiều ảnh</button>}
@@ -239,10 +239,10 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
       {files.length>1 && <GripVertical/>}{i+1}. <Filename name={file.name}/>
       <small>{file.size<1048576?Math.ceil(file.size/1024)+' KB':(file.size/1048576).toFixed(1)+' MB'}</small>
       {files.length>1 && <>
-        <button title="Đưa lên" disabled={busy||!i} onClick={()=>move(i,i-1)}><ArrowUp/></button>
-        <button title="Đưa xuống" disabled={busy||i===files.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></button>
+        <button data-tooltip aria-label="Đưa lên" disabled={busy||!i} onClick={()=>move(i,i-1)}><ArrowUp/></button>
+        <button data-tooltip aria-label="Đưa xuống" disabled={busy||i===files.length-1} onClick={()=>move(i,i+1)}><ArrowDown/></button>
       </>}
-      {!busy && <button title="Xóa tệp" onClick={()=>{setRange('');setFiles(files.filter((_,j)=>j!==i))}}><X/></button>}
+      {!busy && <button data-tooltip aria-label="Xóa tệp" onClick={()=>{setRange('');setFiles(files.filter((_,j)=>j!==i))}}><X/></button>}
     </li>)}</ol>}
     {!busy && result && <div className="preflight" aria-live="polite">
       {result.selected!=null && <strong>{result.selected} trang · </strong>}

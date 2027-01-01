@@ -4,7 +4,19 @@ select.darkSelect,select.darkSelect:is(:hover,:focus,:focus-visible,:active,[ari
 }
 select.darkSelect:open,select.darkSelect option {color-scheme:dark;background-color:#23354e;color:#edf4ff}
 select.darkSelect:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
-.speed .darkSelect+svg {display:none}
+.speedMenu.popup {position:fixed;width:344px;max-width:calc(100vw - 16px);transform-origin:bottom center}
+.speedMenu>.surface {padding:14px;background:#16243a;color:#edf4ff;border:1px solid #92bdea26;
+  box-shadow:0 12px 32px #050a1670;font-variant-numeric:tabular-nums}
+.speedMenu .row {min-height:34px;gap:5px}
+.speedMenu h2 {margin-right:auto}
+.speedMenu label {border-radius:8px;background:#0d192b;padding:0 8px 0 0;color:var(--mint)}
+.speedMenu input[type=number] {appearance:textfield;text-align:right;width:53px;height:32px;background:none;
+  border:0;color:inherit;font:inherit;cursor:text}
+.speedMenu input::-webkit-inner-spin-button,.speedMenu input::-webkit-outer-spin-button {appearance:none;margin:0}
+.speedMenu input[type=range] {width:100%;margin:9px 0 12px}
+.speedPresets {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.speedPresets button {background:#23354e;font-size:13px;padding:0;min-width:0}
+.speedPresets button[aria-pressed=true] {background:#76efd21c;box-shadow:inset 0 0 0 1px #76efd2a0}
 .counter .keyName {min-width:110px;color:var(--mint);font-weight:600}
 .keyMenu.popup {position:fixed;width:174px;z-index:1050;max-height:calc(100dvh - 10px)}
 .keyMenu>.surface {padding:6px}
@@ -45,8 +57,9 @@ select.darkSelect:focus-visible {outline:2px solid var(--mint);outline-offset:2p
 .savedScore {display:grid;grid-template-columns:auto minmax(0,1fr) minmax(100px,21%) auto;
   gap:14px;align-items:center;padding:13px 5px;border-top:1px solid var(--line)}
 .savedScore:hover {background:#a6cff908}
-.scoreInfo {overflow-wrap:anywhere}
-.scoreInfo .filename,.badges,.scoreInfo small {font-size:12px;color:var(--muted);margin:3px 0 0}
+.scoreInfo {min-width:0;overflow-wrap:anywhere}
+.keyWheel [data-original=true],.counter .keyName[data-original=true] {color:#fbbf24;font-weight:700}
+.scoreInfo>.filename,.badges,.scoreInfo small {font-size:12px;color:var(--muted);margin:3px 0 0}
 .badges b,.badges em {font-style:normal;padding:3px 6px;border-radius:6px;background:#7fffd413}
 .badges em {color:#ffcb89;background:#ffc07514}
 .cacheActions {padding-top:13px;border-top:1px solid var(--line)}

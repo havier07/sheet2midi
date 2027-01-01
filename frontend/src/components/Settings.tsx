@@ -23,7 +23,7 @@ export default function Settings({engine,clock,close,motion}: {
     engine.configure({[key]:channels})
   }
   return <AnimatedPopover {...motion} className="settings popup" role="dialog" aria-label="Tùy chỉnh">
-    <div className="row"><h2>Tùy chỉnh</h2><button title="Đóng" onClick={close}><X/></button></div>
+    <div className="row"><h2>Tùy chỉnh</h2><button data-tooltip aria-label="Đóng" onClick={close}><X/></button></div>
     <div className="row">Hiệu ứng chuyển động
       <SelectDropdown aria-label="Hiệu ứng chuyển động" value={mode} onChange={e=>{
         const next=e.target.value as MotionMode
@@ -33,13 +33,14 @@ export default function Settings({engine,clock,close,motion}: {
         <option value="full">Đầy đủ</option>
         <option value="auto">Tự động</option>
         <option value="minimal">Tối giản</option>
+        <option value="off">Tắt</option>
       </SelectDropdown>
     </div>
     <div className="row">Chuyển tông
       <KeyWheel engine={engine}/>
     </div>
     <div className="row"><span><Bluetooth size={16}/>Độ lệch Bluetooth</span>
-      <button title="Đặt lại độ lệch" onClick={()=>{clock.offsetMs=0; setOffset(0)}}>{offset} ms</button>
+      <button data-tooltip aria-label="Đặt lại độ lệch" onClick={()=>{clock.offsetMs=0; setOffset(0)}}>{offset} ms</button>
     </div>
     <input className="full" type="range" aria-label="Độ lệch Bluetooth" min={-250} max={250} step={1}
       style={{'--progress':(offset+250)/5+'%'} as React.CSSProperties}
@@ -79,9 +80,9 @@ export default function Settings({engine,clock,close,motion}: {
     {score.tracks.map(({channel,name,color})=><div className="channel" key={channel}>
       <i style={{background:color}}/><span>{name}</span>
       <small>Cổng {Math.floor(channel/16)+1} · Ch{channel%16+1}</small>
-      <button title={'Tắt tiếng '+name+' '+channel} aria-pressed={mix.muted.has(channel)}
+      <button data-tooltip aria-label={'Tắt tiếng '+name+' '+channel} aria-pressed={mix.muted.has(channel)}
         onClick={()=>toggle('muted',channel)}>M</button>
-      <button title={'Solo '+name+' '+channel} aria-pressed={mix.solo.has(channel)}
+      <button data-tooltip aria-label={'Solo '+name+' '+channel} aria-pressed={mix.solo.has(channel)}
         onClick={()=>toggle('solo',channel)}>S</button>
     </div>)}
   </AnimatedPopover>

@@ -56,7 +56,7 @@ try {
   console.log(await page.evaluate(()=>[window.lines,window.historyLog,document.querySelector('[role=alert]')?.textContent]))
   assert.equal(await page.evaluate(()=>window.lines.length),7)
   await page.waitForFunction(()=>document.querySelector('.picker span')?.textContent==='Bản nhạc g06.mxl'
-    && document.querySelector('.play')?.title==='Tạm dừng'
+    && document.querySelector('.play')?.getAttribute('aria-label')==='Tạm dừng'
     && +document.querySelector('.scrubber input').value>0 && document.querySelector('svg .active'))
   console.log(await page.evaluate(()=>[window.historyLog,document.querySelector('.scrubber input').value,
     document.querySelector('svg .active')?.id]))

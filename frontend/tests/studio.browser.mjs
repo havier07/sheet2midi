@@ -56,7 +56,7 @@ try {
   await press('ArrowUp')
   assert.equal(await page.locator('.master input').inputValue(),'190')
   await press(']')
-  assert.equal(await page.locator('.speed select').inputValue(),'1.1')
+  assert.equal(await page.locator('.speed>button').getAttribute('value'),'1.1')
   await press('[')
   await press('p')
   await page.locator('.roll').waitFor({state:'detached'})
@@ -82,7 +82,7 @@ try {
   await page.locator('.brand').click()
   await page.evaluate(()=>window.frames.length=0)
   await press('Space')
-  await page.getByTitle('Tạm dừng',{exact:true}).waitFor()
+  await page.getByRole('button',{name:'Tạm dừng',exact:true}).waitFor()
   await page.waitForTimeout(600)
   const report=await page.evaluate(()=>({
     frames:window.frames,clip:window.createWaveShaper.at(-1).curve.at(-1),
@@ -115,8 +115,8 @@ try {
   assert.ok(Math.abs(ms-left-3600)<1)
   const head=box.x+48+(box.width-48)*.3
   const y=box.y+7
-  const paused=page.getByTitle('Phát',{exact:true})
-  const playing=page.getByTitle('Tạm dừng',{exact:true})
+  const paused=page.getByRole('button',{name:'Phát',exact:true})
+  const playing=page.getByRole('button',{name:'Tạm dừng',exact:true})
   await page.mouse.move(head+10,y)
   await paused.waitFor()
   await page.waitForTimeout(90)
@@ -159,8 +159,19 @@ try {
   await page.locator('.preflight [role=alert]').waitFor()
   assert.ok(await page.locator('.convert').isDisabled())
   await setPDF('/Type /Page '.repeat(5))
-  await page.locator('.filename').hover()
-  await page.locator('.filename.overflow').waitFor()
+  await page.locator('.jobPanel .filename').hover()
+  await page.locator('.jobPanel .filename.overflow').waitFor()
+  const loop=await page.locator('.jobPanel .filename b').evaluate(n=>{
+    const a=n.getAnimations().find(a=>a.animationName==='marquee')
+    const duration=a.effect.getTiming().duration
+    a.pause()
+    a.currentTime=duration*1.5
+    return [getComputedStyle(n).animationIterationCount,n.offsetWidth/2/(duration/1000),
+      new DOMMatrix(getComputedStyle(n).transform).e+n.offsetWidth/4,
+      getComputedStyle(n,'::before').content===getComputedStyle(n,'::after').content]
+  })
+  assert.equal(loop[0],'infinite')
+  assert.ok(Math.abs(loop[1]-45)<.1 && Math.abs(loop[2])<1 && loop[3],JSON.stringify(loop))
   await page.locator('.advanced summary').click()
   await setPDF('/Type /ObjStm')
   await page.getByText(/Chưa xác định được số trang/).waitFor()
@@ -169,7 +180,7 @@ try {
   await page.getByLabel('Khoảng trang PDF').fill('1,3')
   await page.getByText(/Đã có trong bộ nhớ đệm/).waitFor()
   assert.ok(await page.locator('.convert').isEnabled())
-  await page.getByTitle('Xóa tệp').click()
+  await page.getByRole('button',{name:'Xóa tệp',exact:true}).click()
   assert.ok(await page.locator('.convert').isDisabled())
   assert.deepEqual(errors,[])
   console.log('Keyboard, playback pan, follow, pre-flight and marquee passed')

@@ -67,6 +67,8 @@ test('Frame listeners advance within a single note, skip idle frames and detach'
 
 test('Latency uses speaker fallback, offset and bounded compensation', () => {
   assert.equal(compensated(500,{outputLatency:0,baseLatency:.03},15),485)
+  assert.equal(compensated(1000,{outputLatency:.1},25,4),700)
+  assert.equal(compensated(1000,{outputLatency:.1},25,.25),981.25)
   assert.equal(compensated(500,{outputLatency:3},500),250)
   assert.equal(compensated(500,{outputLatency:-1},-450),250)
 })

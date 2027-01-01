@@ -5,7 +5,7 @@ export function usePresence<T>(value:T, duration=150) {
   const [last,keep]=useState(value)
   const exiting=!!last && !value
   useLayoutEffect(()=>{
-    if (value || !last) return keep(value)
+    if (value || !last || document.documentElement.dataset.motion==='off') return keep(value)
     const timer=setTimeout(()=>keep(value),duration+150)
     return ()=>clearTimeout(timer)
   },[value,last,duration])

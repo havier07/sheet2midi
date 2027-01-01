@@ -54,12 +54,17 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
     function outside(e:Event) {
       if(!box.contains(e.target as Node) && !button.parentElement?.contains(e.target as Node)) setOpen(false)
     }
-    function scroll(e:WheelEvent) {
+    function block(e:Event) {
       e.preventDefault()
+      e.stopPropagation()
+    }
+    function scroll(e:WheelEvent) {
+      block(e)
       if(e.deltaY) pick(goal.current+Math.sign(e.deltaY)*clamp(Math.round(Math.abs(e.deltaY)/100),1,5))
     }
     place()
     list.focus({preventScroll:true})
+    list.addEventListener('touchmove',block,{passive:false})
     list.addEventListener('wheel',scroll,{passive:false})
     document.addEventListener('pointerdown',outside,true)
     document.addEventListener('focusin',outside,true)
@@ -68,6 +73,7 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
     return ()=>{
       cancelAnimationFrame(frame.current)
       drag.current=undefined
+      list.removeEventListener('touchmove',block)
       list.removeEventListener('wheel',scroll)
       document.removeEventListener('pointerdown',outside,true)
       document.removeEventListener('focusin',outside,true)
@@ -77,10 +83,10 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
   },[open,engine])
   const center=Math.round(position)
   return <div className="counter">
-    <button title="Giảm bán cung" disabled={offset<=-12} onClick={()=>adjust(offset-1)}><Minus/></button>
-    <button ref={trigger} className="keyName" aria-expanded={open} aria-haspopup="listbox" title="Chọn tông"
-      onClick={()=>setOpen(!open)}>{keyName(key,offset)} {offset?'('+label(offset)+')':'· Gốc'}<ChevronDown/></button>
-    <button title="Tăng bán cung" disabled={offset>=12} onClick={()=>adjust(offset+1)}><Plus/></button>
+    <button data-tooltip aria-label="Giảm bán cung" disabled={offset<=-12} onClick={()=>adjust(offset-1)}><Minus/></button>
+    <button ref={trigger} className="keyName" data-original={offset===0} aria-expanded={open} aria-haspopup="listbox" aria-description={keyName(key,offset)+' ('+label(offset)+')'} data-tooltip aria-label="Chọn tông"
+      onClick={()=>setOpen(!open)}>{keyName(key,offset)} ({label(offset)})<ChevronDown/></button>
+    <button data-tooltip aria-label="Tăng bán cung" disabled={offset>=12} onClick={()=>adjust(offset+1)}><Plus/></button>
     {menu.content && createPortal(<AnimatedPopover ref={panel} className="popup keyMenu" {...menu.props}
       onKeyDown={e=>{
         if(e.key==='ArrowUp'||e.key==='ArrowDown') pick(goal.current+(e.key==='ArrowUp'?-1:1))
@@ -112,7 +118,7 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
         {[-3,-2,-1,0,1,2,3].map(i=>{
           const n=center+i, delta=n-position
           const value=n===goal.current && Math.abs(offset)===12?offset:shortest(n)
-          return <div key={n} role="option" id={i===0?'keyCenter':undefined} aria-selected={i===0}
+          return <div key={n} role="option" data-original={value===0} id={i===0?'keyCenter':undefined} aria-selected={i===0}
             style={{transform:'translateY('+row*(2+delta)+'px) scale('+(1-.07*Math.abs(delta))+')'}}>
             {keyName(key,n)} ({label(value)})</div>
         })}

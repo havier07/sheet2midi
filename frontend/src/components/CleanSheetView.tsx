@@ -105,7 +105,9 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
 
   // SVG is vector. Scale the current page immediately, then let the browser
   // repaint at the final CSS width without rebuilding Verovio's page map.
-  const [widthZoom,commitZoom]=useState(zoom)
+  const [rendered,commitZoom]=useState({width:zoom})
+  const widthZoom=rendered.width
+  const previewing=useRef(false)
   const anchor=useRef<{el:Element;x:number;y:number}|undefined>(undefined)
   useLayoutEffect(()=>{
     const view=root.current!, pages=view.querySelector<HTMLElement>('.pages')!
@@ -114,7 +116,8 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
       const r=el.getBoundingClientRect()
       return {el,x:r.left+r.width/2,y:r.top+r.height/2}
     }
-    if(zoom===widthZoom) {
+    if(zoom===widthZoom && !previewing.current) {
+      pages.style.transition='none'
       pages.style.transform=''
       if(anchor.current) {
         const {el,x,y}=anchor.current
@@ -154,11 +157,18 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     const scroll=extra<0 ? extra/2 : clamp(desired,0,extra)
     const tx=view.scrollLeft-left-scroll
     const ty=Math.min(view.scrollTop,(vy+view.scrollTop)*(1-k))
+    function finish() {
+      previewing.current=false
+      commitZoom({width:zoom})
+    }
+    if(minimalMotion()) {finish();return}
+    previewing.current=true
     pages.style.transformOrigin='0 0'
+    pages.style.transition='transform 180ms cubic-bezier(0.22, 1, 0.36, 1)'
     pages.style.transform='translate3d('+tx+'px,'+ty+'px,0) scale('+k+')'
-    const timer=setTimeout(()=>commitZoom(zoom),180)
+    const timer=setTimeout(finish,220)
     return ()=>clearTimeout(timer)
-  },[zoom,widthZoom,clock,selection])
+  },[zoom,rendered,clock,selection])
 
   // Export pristine Verovio output, before the playback highlights touch the DOM.
   useEffect(()=>{pageSvg?.(svgs.get(center))},[center,svgs,pageSvg])

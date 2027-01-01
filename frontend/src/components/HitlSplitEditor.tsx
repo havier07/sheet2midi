@@ -1,3 +1,4 @@
+import {useDimension} from '../preferences'
 import { SelectDropdown } from './SelectDropdown'
 import { apiBase } from '../apiBase.ts'
 import { createContext, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -77,7 +78,7 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [conflict,setConflict]=useState(false)
-  const [ratio,resizePanes]=useState(45)
+  const [ratio,resizePanes]=useDimension('split',45,20,80)
   const [original,setOriginal]=useState(false)
   const [lyricsOpen,openLyrics]=useState(false)
   const [confirm,ask]=useState<Confirm>()
@@ -357,30 +358,30 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
   return <section className="hitl" ref={root} tabIndex={-1} data-version={version}>
     <div className="editBar" role="toolbar" aria-label="Sửa bản nhạc">
       <div className="editGroup">
-        <button disabled={locked || !index} title="Nốt trước" onClick={()=>focus(index-1)}><ChevronLeft/></button>
+        <button disabled={locked || !index} data-tooltip aria-label="Nốt trước" onClick={()=>focus(index-1)}><ChevronLeft/></button>
         <strong>Ô {item.measure} · Bè {item.voice}</strong>
-        <button disabled={locked || index===items.length-1} title="Nốt sau" onClick={()=>focus(index+1)}><ChevronRight/></button>
+        <button disabled={locked || index===items.length-1} data-tooltip aria-label="Nốt sau" onClick={()=>focus(index+1)}><ChevronRight/></button>
         {meter && <span className="beatMeter" data-state={meter.state}
           aria-label={{full:'Đủ phách',short:'Thiếu phách',over:'Dư phách'}[meter.state]}>{meter.value} / {bar?.count??4} phách</span>}
         {!!warnings.length && <div className="issues">
           <TriangleAlert size={14}/>{warnings.length} cảnh báo
-          <button title="Cảnh báo trước" disabled={locked} onClick={()=>jump(-1)}>Trước</button>
-          <button title="Cảnh báo sau" disabled={locked} onClick={()=>jump(1)}>Sau</button>
+          <button data-tooltip aria-label="Cảnh báo trước" disabled={locked} onClick={()=>jump(-1)}>Trước</button>
+          <button data-tooltip aria-label="Cảnh báo sau" disabled={locked} onClick={()=>jump(1)}>Sau</button>
         </div>}
       </div>
       <div className="editGroup">
-        <button title="Giảm nửa cung" disabled={locked || !range.some(r=>r.pitch!=null && r.pitch>12)} onClick={()=>shift(-1)}><ArrowDown/></button>
+        <button data-tooltip aria-label="Giảm nửa cung" disabled={locked || !range.some(r=>r.pitch!=null && r.pitch>12)} onClick={()=>shift(-1)}><ArrowDown/></button>
         <b>{range.length>1?range.length+' nốt':pitchLabel(item)}</b>
-        <button title="Tăng nửa cung" disabled={locked || !range.some(r=>r.pitch!=null && r.pitch<127)} onClick={()=>shift(1)}><ArrowUp/></button>
+        <button data-tooltip aria-label="Tăng nửa cung" disabled={locked || !range.some(r=>r.pitch!=null && r.pitch<127)} onClick={()=>shift(1)}><ArrowUp/></button>
         <div className="accidentals">
           {accidentals.map((a,i)=><button disabled={locked || pitch==null} key={a} onClick={()=>spell(a)}
             aria-label={['Thăng','Giáng','Bình'][i]}>{['♯','♭','♮'][i]}</button>)}
         </div>
-        <button disabled={locked || pitch==null} title="Đổi đồng âm (E)" onClick={()=>spell()}>E</button>
+        <button disabled={locked || pitch==null} data-tooltip aria-label="Đổi đồng âm (E)" onClick={()=>spell()}>E</button>
       </div>
       <div className="editGroup">
         <div className="durations">{durations.map((q,i)=><button key={q} disabled={locked || range.every(r=>r.grace)}
-          title={labels[i]} aria-label={labels[i]} aria-pressed={basic===q} onClick={()=>resize(i)}>
+          data-tooltip aria-label={labels[i]} aria-pressed={basic===q} onClick={()=>resize(i)}>
           <DurationIcon index={i}/><small>{i+1}</small></button>)}</div>
         <button className="dot" disabled={locked || item.grace || !durations.includes(basic)} aria-label="Chấm dôi"
           aria-pressed={dot>=0} onClick={()=>queue({op:'TOGGLE_DOT',note_id})}>.</button>
@@ -389,7 +390,7 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
         <button disabled={locked} onClick={()=>insert('INSERT_NOTE')}>+ Nốt</button>
         <button disabled={locked} onClick={()=>insert('INSERT_REST')}>+ Lặng</button>
         <button disabled={locked || pitch==null || item.grace} onClick={()=>queue({op:'TOGGLE_TIE',note_id})}>Nối nốt</button>
-        <button title="Xóa sự kiện" aria-label={chord?'Xóa nốt hợp âm':item.rest?'Xóa lặng':'Xóa thành lặng'}
+        <button data-tooltip="Xóa sự kiện" aria-label={chord?'Xóa nốt hợp âm':item.rest?'Xóa lặng':'Xóa thành lặng'}
           disabled={locked || !canDelete} onClick={remove}><Trash2/></button>
         <div ref={lyricBox}>
           <button aria-expanded={lyricsOpen} disabled={item.rest || locked} onClick={()=>{
@@ -408,31 +409,31 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
                   r.voice===item.voice && r.staff===item.staff && head(r)!==head(item))
                 if(next>=0) {focus(next,verse);requestAnimationFrame(()=>input.current?.select())}
               }} onChange={e=>queue({op:'UPDATE_LYRIC',note_id,text:e.target.value,verse})}/>
-            <button title="Đóng lời" onClick={()=>openLyrics(false)}><X/></button>
+            <button data-tooltip aria-label="Đóng lời" onClick={()=>openLyrics(false)}><X/></button>
           </AnimatedPopover>}
         </div>
       </div>
       <div className="editGroup history">
-        <button title="Undo (Ctrl+Z)" disabled={locked || !steps.length} onClick={()=>travel(true)}><Undo2/></button>
-        <button title="Redo (Ctrl+Shift+Z)" disabled={locked || !future.length} onClick={()=>travel(false)}><Redo2/></button>
-        <button title="Nghe thử ô hiện tại" disabled={!bar} onClick={hear}><Volume2/>Nghe ô</button>
+        <button data-tooltip aria-label="Undo (Ctrl+Z)" disabled={locked || !steps.length} onClick={()=>travel(true)}><Undo2/></button>
+        <button data-tooltip aria-label="Redo (Ctrl+Shift+Z)" disabled={locked || !future.length} onClick={()=>travel(false)}><Redo2/></button>
+        <button data-tooltip aria-label="Nghe thử ô hiện tại" disabled={!bar} onClick={hear}><Volume2/>Nghe ô</button>
         <small role="status" data-saving={busy || !!count}>{status}</small>
-        <button className="saveDraft" title="Lưu (Ctrl+S)" disabled={locked || !count} onClick={()=>void save()}>
+        <button className="saveDraft" data-tooltip aria-label="Lưu (Ctrl+S)" disabled={locked || !count} onClick={()=>void save()}>
           <Save/>Lưu{count?' · '+count:''}</button>
         <button disabled={busy || !count} onClick={()=>ask({kind:'discard'})}>Hủy nháp</button>
       </div>
       <div className="inspector">
         <div className="editGroup">
-          <button disabled={locked} onClick={()=>move(1)} title="Chuyển tay hoặc bè (Alt+1)">{(item.staves??1)>1?'Tay 1':'Bè 1'}</button>
-          <button disabled={locked} onClick={()=>move(2)} title="Chuyển tay hoặc bè (Alt+2)">{(item.staves??1)>1?'Tay 2':'Bè 2'}</button>
+          <button disabled={locked} onClick={()=>move(1)} data-tooltip aria-label="Chuyển tay hoặc bè (Alt+1)">{(item.staves??1)>1?'Tay 1':'Bè 1'}</button>
+          <button disabled={locked} onClick={()=>move(2)} data-tooltip aria-label="Chuyển tay hoặc bè (Alt+2)">{(item.staves??1)>1?'Tay 2':'Bè 2'}</button>
           {chord && group.map(r=><button className="member" key={r.note_id} disabled={locked}
             aria-pressed={r===item} onClick={()=>focus(items.indexOf(r))}>{pitchLabel(r)}</button>)}
-          <button title="Chồng thêm nốt" disabled={locked || pitch==null} onClick={()=>insert('ADD_CHORD_MEMBER')}>+ Hợp âm</button>
+          <button data-tooltip aria-label="Chồng thêm nốt" disabled={locked || pitch==null} onClick={()=>insert('ADD_CHORD_MEMBER')}>+ Hợp âm</button>
           <button disabled={locked || chord || item.grace || (pitch==null && !item.rest)} onClick={toggleRest}>
             {item.rest?'Đổi thành nốt':'Đổi thành lặng'}</button>
         </div>
         <div className="editGroup">
-          {articulations.map((a,i)=><button key={a} aria-label={a} title={a} className="artic"
+          {articulations.map((a,i)=><button key={a} aria-label={a} data-tooltip className="artic"
             aria-pressed={item.articulations?.includes(a)??false} disabled={locked || pitch==null}
             onClick={()=>queue({op:'TOGGLE_ARTICULATION',note_id,articulation:a})}>{['•','>','–'][i]}</button>)}
           <SelectDropdown aria-label="Cường độ" value={item.dynamic??''} disabled={locked || pitch==null}

@@ -10,7 +10,7 @@ const page=await browser.newPage({viewport:{width:1350,height:850}})
 const errors=[]
 page.on('pageerror',e=>errors.push(e.message))
 page.setDefaultTimeout(18000)
-const button=title=>page.getByTitle(title,{exact:true})
+const button=title=>page.getByRole('button',{name:title,exact:true})
 const text=name=>page.getByRole('button',{name,exact:true})
 const menu=()=>button('Chọn bản nhạc').click()
 const manager=async()=>{await menu();await page.locator('.manage').click();await page.locator('.cacheManager').waitFor()}
@@ -60,7 +60,8 @@ await page.route('**/api/**',route=>{
 await page.addInitScript(()=>{
   window.Worker=class extends Worker {
     postMessage(data,...args) {
-      if(data?.ms!==undefined) window.lastFrame=data.ms
+      if(data?.ms!==undefined) {window.lastFrame=data.ms;window.left=data.left}
+      if(data?.view) window.pan=data.view.pan
       return super.postMessage(data,...args)
     }
   }
@@ -73,15 +74,17 @@ try {
     const el=document.querySelector('.viewport'), r=el.getBoundingClientRect()
     const m=document.querySelector('.active')?.closest('.measure')??el.querySelector('.measure')
     const y=()=>m.getBoundingClientRect().top+m.getBoundingClientRect().height/2
-    const initial=y()
+    const initial=y(),scales=[]
     if(initial<r.top||initial>r.bottom) throw Error('first measure not visible')
     for(let i=0;i<4;i++) {
       document.querySelectorAll('.zoom button')[2].click()
       await new Promise(requestAnimationFrame)
+      scales.push(new DOMMatrix(getComputedStyle(el.querySelector('.pages')).transform).a)
     }
     const pages=el.querySelector('.pages')
     if(!pages.style.transform.includes('scale')) throw Error('missing preview')
     await new Promise(r=>setTimeout(r,360))
+    if(!scales.some(k=>k>1 && k<1.4) || scales.some((k,i)=>i && k<scales[i-1])) throw Error('zoom tween '+scales)
     if(pages.style.transform||pages.style.width!=='140%') throw Error('missing commit')
     return Math.abs(initial-y())
   })
@@ -110,7 +113,7 @@ try {
   await page.locator('.library input').fill('Bm')
   await page.locator('.quickScore button').first().click()
   await page.locator('.tune').click()
-  assert.equal(await page.locator('.keyName').innerText(),'Bm · Gốc')
+  assert.equal(await page.locator('.keyName').innerText(),'Bm (Gốc)')
   const select=page.locator('.settings select').first()
   await select.click()
   assert.ok(await select.evaluate(el=>[...document.querySelectorAll('select')].every(s=>{
@@ -125,7 +128,7 @@ try {
   await panel.getByRole('listbox').getByRole('option',{name:'Tên A–Z'}).click()
   await text('OMR').click()
   assert.equal(await panel.locator('.savedScore').count(),1)
-  await panel.getByTitle('Đổi tên').click()
+  await panel.getByRole('button',{name:'Đổi tên',exact:true}).click()
   await panel.getByLabel('Tên bản nhạc').fill('Bản mới')
   await text('Lưu').click()
   await panel.getByText('Bản mới',{exact:true}).waitFor()
@@ -133,8 +136,28 @@ try {
   await button('Sửa bản nhạc').waitFor()
   await page.locator('.tune').click()
   const key=page.locator('.keyName')
-  assert.equal(await key.innerText(),'D · Gốc')
+  assert.equal(await key.innerText(),'D (Gốc)')
   await key.click()
+  const wheelArea=page.locator('.keyWheel')
+  const amber='rgb(251, 191, 36)'
+  assert.equal(await key.evaluate(el=>getComputedStyle(el).color),amber)
+  assert.equal(await page.locator('#keyCenter').evaluate(el=>getComputedStyle(el).color),amber)
+  const lock=await wheelArea.evaluate(async el=>{
+    const snapshot=()=>[window.scrollY,document.querySelector('.settings>.surface').scrollTop,
+      document.querySelector('.viewport').scrollTop,window.pan,window.left]
+    const before=snapshot()
+    const leaks=[]
+    for(const type of ['wheel','touchmove']) document.addEventListener(type,()=>leaks.push(type),{once:true})
+    const cancelled=[new WheelEvent('wheel',{deltaY:100,cancelable:true,bubbles:true}),
+      new Event('touchmove',{cancelable:true,bubbles:true})].map(e=>!el.dispatchEvent(e))
+    await new Promise(r=>setTimeout(r,280))
+    return {before,after:snapshot(),cancelled,leaks}
+  })
+  assert.deepEqual(lock.before,lock.after)
+  assert.deepEqual(lock.cancelled,[true,true])
+  assert.deepEqual(lock.leaks,[])
+  assert.equal(await wheelArea.locator('[data-original=true]').innerText(),'D (Gốc)')
+  await page.keyboard.press('ArrowUp')
   for(let i=0;i<14;i++) await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   assert.equal(await key.innerText(),'E (+2)')
@@ -166,13 +189,18 @@ try {
     const el=document.querySelector('.sourcePage'),box=el.querySelector('.sourceBox')
     const center=()=>{const r=box.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]}
     const [x,y]=center(),w=el.offsetWidth
-    let err=0
+    let err=0,lastWidth=w,steps=0
     for(let i=0;i<32;i++) {
       if(i<5) document.querySelectorAll('.sourceTools button')[1].click()
       await new Promise(requestAnimationFrame)
+      const width=el.getBoundingClientRect().width
+      if(width<lastWidth-.01) throw Error('source zoom reversed')
+      if(width>lastWidth+.01) steps++
+      lastWidth=width
       const [a,b]=center()
       err=Math.max(err,Math.abs(a-x),Math.abs(b-y),Math.abs(el.offsetWidth-w))
     }
+    if(steps<3) throw Error('missing interpolation')
     return err
   })
   console.log('Source zoom max drift (px)',err)
@@ -190,6 +218,15 @@ try {
   })
   console.log('Ctrl+wheel shrink and cursor drift (px)',cursor)
   assert.ok(cursor[0]>0 && cursor[1]<1 && cursor[2]<1)
+  await page.locator('.splitter').press('ArrowRight')
+  const ratio=await page.locator('.splitter').getAttribute('aria-valuenow')
+  assert.equal(ratio,'48')
+  await button('Sửa bản nhạc').click()
+  await page.reload()
+  await manager()
+  await panel.locator('.savedScore').filter({hasText:'Bản mới'}).getByRole('button',{name:'Mở'}).click()
+  await button('Sửa bản nhạc').click()
+  assert.equal(await page.locator('.splitter').getAttribute('aria-valuenow'),ratio)
   await button('Sửa bản nhạc').click()
   await manager()
   await text('Dọn bản cũ').click()

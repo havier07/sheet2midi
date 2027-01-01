@@ -1,3 +1,4 @@
+import {useDimension} from '../preferences'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { minimalMotion } from '../motion'
 import { MoveHorizontal, MoveVertical, Minus, Plus, Piano } from 'lucide-react'
@@ -8,11 +9,11 @@ import { RollScroll, geometry, jumps, keyboard, render, rollData, ruler, type Ro
 
 function zoomButtons(axis:string,zoom:number,change:(n:number)=>void) {
   return <div className="rollZoom">
-    <button title={'Thu nhỏ '+axis} disabled={zoom<=1} onClick={()=>change(zoom/2)}><Minus/></button>
-    <button title={'Đặt lại '+axis} onClick={()=>change(1)}>
+    <button data-tooltip aria-label={'Thu nhỏ '+axis} disabled={zoom<=1} onClick={()=>change(zoom/2)}><Minus/></button>
+    <button data-tooltip aria-label={'Đặt lại '+axis} onClick={()=>change(1)}>
       {axis==='ngang'?<MoveHorizontal/>:<MoveVertical/>}{zoom}×
     </button>
-    <button title={'Phóng to '+axis} disabled={zoom>=8} onClick={()=>change(zoom*2)}><Plus/></button>
+    <button data-tooltip aria-label={'Phóng to '+axis} disabled={zoom>=8} onClick={()=>change(zoom*2)}><Plus/></button>
   </div>
 }
 
@@ -22,7 +23,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
   const marks = useMemo(()=>jumps(score),[score])
   const [zoomX,horizontal] = useState(1)
   const [zoomY,vertical] = useState(1)
-  const [height,resize] = useState(()=>clamp(innerHeight*.3,155,335))
+  const [height,resize] = useDimension('height',clamp(innerHeight*.3,155,335),125,innerHeight*.65)
   const host = useRef<HTMLDivElement>(null)
   const strip = useRef<HTMLElement>(null)
   const followButton=useRef<HTMLButtonElement>(null)
@@ -71,7 +72,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       const {leftAt,span,scale}=geometry(data,view)
       const target=leftAt(ms)
       if(returning) {
-        const progress=clamp((now-returning.start)/280,0,1)
+        const progress=minimalMotion()?1:clamp((now-returning.start)/280,0,1)
         left=target+(returning.left-target)*(1-progress)**3
         if(progress===1) returning=undefined
       } else if(drag?.seek) left=drag.left
@@ -252,11 +253,11 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)) changeHeight(handle.current-e.clientY)}}/>
     <div className="rollBar">
       <Piano/><nav ref={strip} aria-label="Rehearsal Marks">{marks.map(({ms,label},i)=>
-        <button key={i} title={label+' · '+(ms/1000).toFixed(3)+' s'} onClick={()=>engine.seek(ms)}>[{label}]</button>)}</nav>
+        <button key={i} data-tooltip aria-label={label+' · '+(ms/1000).toFixed(3)+' s'} onClick={()=>engine.seek(ms)}>[{label}]</button>)}</nav>
       {zoomButtons('ngang',zoomX,horizontal)}
       {zoomButtons('dọc',zoomY,vertical)}
     </div>
-    <div className="rollCanvas" ref={host} title="Kéo để xem · Tua trên thước ô nhịp · Cuộn để đổi cao độ"/>
+    <div className="rollCanvas" ref={host} data-tooltip aria-label="Kéo để xem · Tua trên thước ô nhịp · Cuộn để đổi cao độ"/>
     <button ref={followButton} hidden className="follow" onClick={()=>follow.current()}>Theo con trỏ</button>
   </section>
 }

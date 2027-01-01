@@ -51,8 +51,8 @@ class Cursor {
   }
 }
 
-export function compensated(ms: number, ctx: Pick<AudioContext,'outputLatency'|'baseLatency'>, offset: number) {
-  return ms - clamp(ctx.outputLatency || ctx.baseLatency || 0, 0, .5) * 1000 + clamp(offset,-250,250)
+export function compensated(ms: number, ctx: Pick<AudioContext,'outputLatency'|'baseLatency'>, offset: number, speed=1) {
+  return ms - speed*(clamp(ctx.outputLatency || ctx.baseLatency || 0, 0, .5) * 1000 - clamp(offset,-250,250))
 }
 
 export class AudioClockMaster {
@@ -147,11 +147,11 @@ export class AudioClockMaster {
       queueMicrotask(()=>this.listeners.forEach(fn => fn()))
     }
   }
-  run(read: () => {ms: number; ctx?: AudioContext; playing: boolean; floor?: number}, paint: (ms: number, now: number) => void) {
+  run(read: () => {ms: number; ctx?: AudioContext; playing: boolean; floor?: number; speed?:number}, paint: (ms: number, now: number) => void) {
     const tick = (now: number, reset = false) => {
       this.timestamp=now
-      const {ms, ctx, playing, floor} = read()
-      const t = ctx && playing ? Math.max(floor??-Infinity,compensated(ms, ctx, this.offset)) : ms
+      const {ms, ctx, playing, floor, speed} = read()
+      const t = ctx && playing ? Math.max(floor??-Infinity,compensated(ms, ctx, this.offset,speed)) : ms
       this.update(t, reset)
       paint(t, now)
     }

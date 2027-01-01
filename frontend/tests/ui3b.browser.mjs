@@ -69,7 +69,7 @@ try {
   await page.locator('.picker>button').click()
   await page.locator('.manage').click()
   const row=page.locator('.savedScore',{hasText:name})
-  await row.getByTitle('Xóa',{exact:true}).click()
+  await row.getByRole('button',{name:'Xóa',exact:true}).click()
   await button('Xác nhận xóa').click()
   await cancel()
   assert.deepEqual(writes,[])
@@ -80,7 +80,7 @@ try {
     await other.getByRole('button',{name:'Mở'}).click()
     await cancel()
   }
-  await page.locator('.cacheManager').getByTitle('Đóng',{exact:true}).click()
+  await page.locator('.cacheManager').getByRole('button',{name:'Đóng',exact:true}).click()
   await page.locator('.cacheManager').waitFor({state:'detached'})
   console.log('Guard on edit, import, browser, cache deletion and navigation OK')
   const [resp]=await Promise.all([page.waitForResponse(r=>r.request().method()==='PATCH'),key('Control+s')])

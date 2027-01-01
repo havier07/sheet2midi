@@ -14,15 +14,18 @@ export function Tooltip() {
       target=undefined
       setAnchor(undefined)
     }
+    function label(el:HTMLElement) {
+      return el.dataset.tooltip==='true' ? el.getAttribute('aria-label') : el.dataset.tooltip
+    }
     function show(e:Event) {
       if(e instanceof PointerEvent && (e.pointerType!=='mouse'||e.buttons)) return
-      const el=(e.target as Element).closest<HTMLElement>('[title]')
-      if(!el?.title || el===target || (e.type==='focusin' && !el.matches(':focus-visible'))) return
+      const el=(e.target as Element).closest<HTMLElement>('[data-tooltip]')
+      if(!el || !label(el) || el===target || (e.type==='focusin' && !el.matches(':focus-visible'))) return
       hide()
       target=el
       timer=window.setTimeout(()=>{
-        if(!el.isConnected || !el.title) return
-        const text=el.title
+        const text=label(el)
+        if(!el.isConnected || !text) return
         setAnchor({el,text})
       },350)
     }
@@ -46,12 +49,19 @@ export function Tooltip() {
   },[])
   useLayoutEffect(()=>{
     if(!anchor) return
-    const el=node.current!, rect=anchor.el.getBoundingClientRect()
+    const el=node.current!
+    function place() {
+      const rect=anchor!.el.getBoundingClientRect()
+      const above=rect.top>el.offsetHeight+10
+      el.style.transformOrigin=above?'bottom center':'top center'
+      el.style.left=Math.max(6,Math.min(innerWidth-el.offsetWidth-6,rect.left+(rect.width-el.offsetWidth)/2))+'px'
+      const top=above ? rect.top-el.offsetHeight-7 : rect.bottom+7
+      el.style.top=Math.max(6,Math.min(innerHeight-el.offsetHeight-6,top))+'px'
+    }
     el.showPopover?.()
-    el.style.left=Math.max(6,Math.min(innerWidth-el.offsetWidth-6,rect.left+(rect.width-el.offsetWidth)/2))+'px'
-    const above=rect.top>el.offsetHeight+10
-    el.style.transformOrigin=above?'bottom center':'top center'
-    el.style.top=(above ? rect.top-el.offsetHeight-7 : rect.bottom+7)+'px'
+    place()
+    window.addEventListener('resize',place)
+    return ()=>window.removeEventListener('resize',place)
   },[anchor])
   return tip.content && <AnimatedPopover className="hint" role="tooltip" popover="manual" ref={node}
     {...tip.props}>{tip.content.text}</AnimatedPopover>

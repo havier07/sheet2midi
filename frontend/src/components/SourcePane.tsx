@@ -41,20 +41,27 @@ export function Preview({base,apiKey,region}:{base:string;apiKey:string;region?:
     const page=el?.querySelector<HTMLElement>('.sourcePage')
     if(!el || !page) return
     let frame=0, ready=false, w=0, h=0, cx=0, cy=0
-    let target=transform.current
-    function render() {
-      const a=transform.current, b=target
-      const t=minimalMotion() || Math.abs(a.x-b.x)+Math.abs(a.y-b.y)+w*Math.abs(a.k-b.k)<.12 ? 1 : .26
-      const {x,y,k}=transform.current=t===1?b:{
-        x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),k:a.k+t*(b.k-a.k)
+    let target=transform.current, start=target, started=0, lastPaint=0
+    function render(now:number) {
+      lastPaint=now
+      const elapsed=clamp((now-started)/200,0,1)
+      // Use one time-based easing for scale and translation to keep the pivot fixed.
+      const t=minimalMotion() || elapsed===1 ? 1 : -Math.expm1(-5*elapsed)/-Math.expm1(-5)
+      const {x,y,k}=transform.current=t===1?target:{
+        x:start.x+t*(target.x-start.x),y:start.y+t*(target.y-start.y),k:start.k+t*(target.k-start.k)
       }
       page!.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+k+')'
       frame=t===1?0:requestAnimationFrame(render)
     }
     function aim(next:typeof target,instant=false) {
+      start=transform.current
       target=next
-      if(instant) {cancelAnimationFrame(frame);frame=0;transform.current=target}
-      if(!frame) render()
+      // Repeated wheel samples before a paint share the first sample's timestamp.
+      if(!frame || started<lastPaint) started=performance.now()
+      if(instant || minimalMotion()) {
+        cancelAnimationFrame(frame)
+        render(started+201)
+      } else if(!frame) frame=requestAnimationFrame(render)
     }
     function center() {
       // offsetWidth rounds to whole CSS pixels, which moves the spotlight at high zoom.
@@ -88,9 +95,11 @@ export function Preview({base,apiKey,region}:{base:string;apiKey:string;region?:
     reset.current=center
     function wheel(e:WheelEvent) {
       e.preventDefault()
-      if(e.ctrlKey) {
+      e.stopPropagation()
+      if(e.ctrlKey || e.metaKey || (!e.shiftKey && e.deltaY && !e.deltaX)) {
         const rect=el!.getBoundingClientRect()
-        zoom(Math.exp(clamp(-e.deltaY*.002,-.5,.5)),e.clientX-rect.left,e.clientY-rect.top)
+        const unit=e.deltaMode===1?16:e.deltaMode===2?rect.height:1
+        zoom(Math.exp(clamp(-e.deltaY*unit*.002,-.5,.5)),e.clientX-rect.left,e.clientY-rect.top)
       } else aim({...target,x:target.x-e.deltaX,y:target.y-e.deltaY})
     }
     let drag={x:0,y:0}
@@ -129,8 +138,8 @@ export function Preview({base,apiKey,region}:{base:string;apiKey:string;region?:
   return <section className="sourcePane" aria-label="Ảnh nguồn">
     <div className="sourceTools">
       <span>Ảnh nguồn{region.approximate && ' · ước tính'}</span>
-      <button title="Thu nhỏ ảnh" onClick={()=>magnify.current(.8)}><Minus/></button>
-      <button title="Phóng to ảnh" onClick={()=>magnify.current(1.25)}><Plus/></button>
+      <button data-tooltip aria-label="Thu nhỏ ảnh" onClick={()=>magnify.current(.8)}><Minus/></button>
+      <button data-tooltip aria-label="Phóng to ảnh" onClick={()=>magnify.current(1.25)}><Plus/></button>
       <button aria-pressed={fit} onClick={()=>{
         manual.current=fit?undefined:0;setFit(!fit);reset.current()
       }}>Vừa khít</button>

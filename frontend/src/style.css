@@ -125,8 +125,7 @@ input[type=range]::-moz-range-thumb {background:#eafffa;border:3px solid var(--m
 .tools {font-size:13px}
 .tools button[aria-pressed=true] {color:var(--mint)}
 .speed {position:relative}
-.speed select {appearance:none;background:transparent;padding:0 22px 0 8px;min-width:70px;text-align:center;font-weight:600}
-.speed svg {position:absolute;right:4px;pointer-events:none}
+.speed>button {min-width:70px;font-weight:600;background:#23354e;font-variant-numeric:tabular-nums}
 .tune {width:38px;height:38px;border:1px solid #ffffff16}
 meter {width:34px;height:10px}
 meter::-webkit-meter-bar {background:#4a4e57;border:0}
@@ -284,7 +283,7 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
   .tools {flex:1;justify-content:end}
   .master {margin-right:auto;margin-left:5px}
   .master input {width:clamp(50px,15vw,82px)}
-  .speed select {min-width:57px;padding-left:0;padding-right:14px}
+  .speed>button {min-width:57px}
   .tune {width:32px}
   .karaoke {padding-block:4px}
   .guitar footer span {display:none}

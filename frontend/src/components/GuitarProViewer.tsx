@@ -1,3 +1,4 @@
+import {Filename} from './Filename'
 import { SelectDropdown } from './SelectDropdown'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Pause, Play, Square } from 'lucide-react'
@@ -40,8 +41,8 @@ export default function GuitarProViewer({file,close}:{file:File;close:()=>void})
   },[file])
   return <main className="guitar">
     <header>
-      <button onClick={close} title="Về phòng nhạc"><ArrowLeft/>Sheet2Midi</button>
-      <strong>{file.name.normalize('NFC')}</strong>
+      <button onClick={close} data-tooltip aria-label="Về phòng nhạc"><ArrowLeft/>Sheet2Midi</button>
+      <strong><Filename name={file.name}/></strong>
       {tracks.length>1 && <SelectDropdown aria-label="Bè Guitar Pro" value={index} onChange={e=>{
         const next=+e.target.value
         select(next)
@@ -52,10 +53,10 @@ export default function GuitarProViewer({file,close}:{file:File;close:()=>void})
     <div className="tabScroll"><div ref={root}/></div>
     {error && <div className="status" role="alert">{error}</div>}
     <footer>
-      <button className="play" title={playing?'Tạm dừng':'Phát'} disabled={!ready} onClick={()=>api.current?.playPause()}>
+      <button className="play" data-tooltip aria-label={playing?'Tạm dừng':'Phát'} disabled={!ready} onClick={()=>api.current?.playPause()}>
         {playing?<Pause/>:<Play/>}
       </button>
-      <button title="Dừng" disabled={!ready} onClick={()=>api.current?.stop()}><Square/></button>
+      <button data-tooltip aria-label="Dừng" disabled={!ready} onClick={()=>api.current?.stop()}><Square/></button>
       <span>{ready?'AlphaSynth':'Đang mở Guitar Pro…'}</span>
       <a href="/alphatab/LICENSE.txt" target="_blank" rel="noreferrer">alphaTab · Daniel Kuschny · MPL-2.0</a>
     </footer>
