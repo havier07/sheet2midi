@@ -10,6 +10,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -24,6 +25,7 @@ from backend.core.security import SecurityError
 BBox = tuple[float, float, float, float]  # left, top, right, bottom, in [0, 1]
 OMR_DPI = 300
 OCR_DPI = 400
+_pdfium_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,7 @@ def _single_xobject(reader, index):
             and not any(op in (b"INLINE IMAGE", b"W", b"W*") for _, op in ops))
 
 
-def _native_scan(page, obj):
+def _native_scan(page, obj, *, keep_stream=True):
     left, bottom, right, top = page.get_bbox()
     x0, y0, x1, y1 = obj.get_bounds()
     coverage = (max(0, min(x1, right) - max(x0, left))
@@ -172,7 +174,7 @@ def _native_scan(page, obj):
         return None
     if math.prod(obj.get_px_size()) > 50_000_000:
         raise SecurityError(ErrorCode.E102_UPLOAD_TOO_LARGE, "PDF image too large")
-    stream = bytes(obj.get_data(decode_simple=False))
+    stream = bytes(obj.get_data(decode_simple=False)) if keep_stream else None
     # Foreign bitmaps own their memory. Keep the owner alive through the copy
     # and allow PDFium to release it with the helper, never a dangling view.
     bitmap = obj.get_bitmap()
@@ -196,8 +198,23 @@ def _native_scan(page, obj):
 
 def triage_pdf(source: bytes | str | Path, *, max_pages: int = 30,
                for_omr: bool = False) -> Iterator[PdfPage]:
-    """Iterate in file order. Use the upright image for CV, never the raw stream."""
+    """Serialize PDFium calls, releasing the lock before CV or OMR consumes a page."""
     data = source if isinstance(source, bytes) else Path(source).read_bytes()
+    pages = _pages(data, max_pages, for_omr)
+    try:
+        while True:
+            with _pdfium_lock:
+                page = next(pages, None)
+            if page is None:
+                break
+            yield page
+            del page
+    finally:
+        with _pdfium_lock:
+            pages.close()
+
+
+def _pages(data, max_pages, for_omr):
     reader = None
     with closing(pdf.PdfDocument(data)) as document:
         if len(document) > max_pages:
@@ -213,7 +230,7 @@ def triage_pdf(source: bytes | str | Path, *, max_pages: int = 30,
                         if reader is None:
                             reader = PdfReader(BytesIO(data))
                         if _single_xobject(reader, index):
-                            native = _native_scan(page, objects[0])
+                            native = _native_scan(page, objects[0], keep_stream=not for_omr)
                     except (PdfReadError, pdf.PdfiumError, KeyError, IndexError, TypeError):
                         pass  # unverified resources must take the rendering path
                 if native is not None:

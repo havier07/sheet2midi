@@ -119,7 +119,7 @@ def _before_notes(bar, item):
     bar.insert(index, item)
 
 
-def apply_page_context(raw, page, job_id, slash_votes=None):
+def apply_page_context(raw, page, job_id, slash_votes=None, after_repair=None):
     root = parse_musicxml(raw)
     parts = _parts(root)
     size = system_size(page, parts)
@@ -136,6 +136,8 @@ def apply_page_context(raw, page, job_id, slash_votes=None):
     _add_tempos(parts, page, marks, size)
     votes = {} if slash_votes is not None else None
     repair_omr(root, verify_page(root, page, votes=votes))
+    if after_repair is not None:
+        after_repair(root)
     if slash_votes is not None:
         # Index after demotions. Keep only scalar scores across pages.
         slash_votes.append({i: votes[g] for i, g in enumerate(root.iter("grace")) if g in votes})

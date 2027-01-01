@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from collections.abc import Sequence
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from uuid import uuid4
 
 if os.name == "nt":
@@ -60,7 +60,7 @@ class JobCancelled(Exception):
     pass
 
 
-class _ProcessTree:
+class ProcessTree:
     def __init__(self, process: subprocess.Popen):
         self.process = process
         self.cancelled = False
@@ -102,8 +102,42 @@ class _ProcessTree:
         self.process.wait(timeout=5)
 
 
-_active: dict[str, _ProcessTree] = {}
+_active: dict[str, ProcessTree] = {}
 _lock = Lock()
+
+
+def _exchange(tree: ProcessTree, payload: bytes, job_id: str, timeout_sec: float):
+    """A single line over a reusable child's pipes. The owner reaps it on failure."""
+    proc = tree.process
+    replies = []
+
+    def communicate():
+        try:
+            proc.stdin.write(payload)
+            proc.stdin.flush()
+            replies.append(proc.stdout.readline(8192))
+        except (OSError, ValueError):
+            pass  # EOF and a broken pipe both indicate a crash unless cancelled.
+
+    with _lock:
+        if job_id in _active:
+            raise ValueError("Job already has an active process")
+        _active[job_id] = tree
+    try:
+        # Anonymous pipes on Windows cannot be polled with select().
+        reader = Thread(target=communicate, daemon=True)
+        reader.start()
+        reader.join(timeout_sec)
+    finally:
+        with _lock:
+            del _active[job_id]
+    if tree.cancelled:
+        raise JobCancelled(job_id)
+    if reader.is_alive():
+        raise subprocess.TimeoutExpired(proc.args, timeout_sec)
+    if not replies or not replies[0].endswith(b"\n"):
+        return subprocess.CompletedProcess(proc.args, proc.poll() or 1, b"", b"Broken worker pipe")
+    return subprocess.CompletedProcess(proc.args, 0, replies[0], b"")
 
 
 def cancel_job(job_id: str) -> bool:
@@ -117,11 +151,14 @@ def cancel_job(job_id: str) -> bool:
 
 
 def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
-                cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+                cwd: Path | None = None, env: dict[str, str] | None = None,
+                pipe: ProcessTree | None = None, payload: bytes = b"") -> subprocess.CompletedProcess:
     """One active command per job. Capture output without pipe backpressure."""
     if (not math.isfinite(timeout_sec) or timeout_sec <= 0
             or not job_id or not args or isinstance(args, (str, bytes))):
         raise ValueError("Expected an argv sequence, job ID and positive timeout")
+    if pipe is not None:
+        return _exchange(pipe, payload, job_id, timeout_sec)
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         with _lock:
             if job_id in _active:
@@ -132,7 +169,7 @@ def run_guarded(args: Sequence[str | Path], *, job_id: str, timeout_sec: float,
                 creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
                                if os.name == "nt" else 0),
             )
-            tree = _active[job_id] = _ProcessTree(proc)
+            tree = _active[job_id] = ProcessTree(proc)
         try:
             proc.wait(timeout=timeout_sec)
         finally:

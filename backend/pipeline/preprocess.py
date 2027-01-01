@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 from io import BytesIO
@@ -19,6 +21,7 @@ import numpy as np
 from PIL import Image, ImageCms, ImageOps, ImageStat, UnidentifiedImageError
 
 from backend.core.config import ROOT
+from backend.core.eta_estimator import available_ram_gib
 from backend.pipeline.pdf_triage import BBox, OcrCrop, TextBox, is_watermark, triage_pdf
 
 UVDOC = ROOT / "models" / "UVDoc.onnx"
@@ -858,33 +861,48 @@ def preprocess_image(source, *, manual_corners=None, uvdoc_path=UVDOC) -> list[R
     return pages
 
 
-def preprocess_pdf(source: bytes | str | Path, *, max_pages: int = 30) -> Iterator[RestoredPage]:
-    """Use native scans for CV. Keep vector text and preview in one coordinate frame."""
-    for page in triage_pdf(source, max_pages=max_pages, for_omr=True):
-        if page.kind == "scan":
-            restored_pages = preprocess_image(page.image)
-            del page
-            for restored in restored_pages:
-                gray, space = restored.gray_clean, restored.staffspace or 20
-                labels = list(_scan_labels(gray, restored.staves, space))
-                if labels:
-                    erase_non_music(gray, labels, restored.staves, space, scan=True)
-                    erase_non_music(restored.binary_wolf, labels, restored.staves, space, scan=True)
-                    restored = replace(restored, watermark_boxes=tuple(
-                        box.source_bbox for box in labels if is_watermark(box.text)))
-                yield restored
-                del gray, restored
-            del restored_pages
-            continue
-        gray = page.image
-        dpi = page.dpi
-        # Sample the center band for diagnostics only, never reject vector ink
-        # on a camera blur criterion.
-        mid = len(gray) // 2
-        sharpness = float(cv2.Laplacian(gray[max(0, mid-32):mid+32], cv2.CV_32F).var())
-        restored = _finish(gray, "vector", sharpness, False, False, 0., "none", 0.,
-                           page.text_boxes, page.ocr_crops, dpi=dpi, vector=not page.has_raster)
-        # Release the source buffer before starting the JVM.
-        del page, gray
-        yield restored
-        del restored
+def _prepare_pdf_page(page) -> list[RestoredPage]:
+    if page.kind == "scan":
+        restored_pages = preprocess_image(page.image)
+        for index, restored in enumerate(restored_pages):
+            gray, space = restored.gray_clean, restored.staffspace or 20
+            labels = list(_scan_labels(gray, restored.staves, space))
+            if labels:
+                erase_non_music(gray, labels, restored.staves, space, scan=True)
+                erase_non_music(restored.binary_wolf, labels, restored.staves, space, scan=True)
+                restored_pages[index] = replace(restored, watermark_boxes=tuple(
+                    box.source_bbox for box in labels if is_watermark(box.text)))
+        return restored_pages
+    gray = page.image
+    # Sample the center band for diagnostics only, never reject vector ink
+    # on a camera blur criterion.
+    mid = len(gray) // 2
+    sharpness = float(cv2.Laplacian(gray[max(0, mid-32):mid+32], cv2.CV_32F).var())
+    return [_finish(gray, "vector", sharpness, False, False, 0., "none", 0.,
+                    page.text_boxes, page.ocr_crops, dpi=page.dpi, vector=not page.has_raster)]
+
+
+def preprocess_pdf(source: bytes | str | Path, *, max_pages: int = 30,
+                   prefetch: bool = True) -> Iterator[RestoredPage]:
+    """Overlap the next upright render and CV with OMR. Never queue a whole PDF."""
+    with closing(triage_pdf(source, max_pages=max_pages, for_omr=True)) as pages:
+        if not prefetch:
+            for page in pages:
+                yield from _prepare_pdf_page(page)
+            return
+
+        # One PDFium producer. Only detached arrays reach the CV threads.
+        # With little free RAM run CV serially, still overlapping it with OMR.
+        workers = 2 if available_ram_gib() >= 2 else 1
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="page-cv") as cv:
+            def schedule():
+                page = next(pages, None)
+                return cv.submit(_prepare_pdf_page, page) if page is not None else None
+
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix="pdf") as renderer:
+                current = renderer.submit(schedule).result()
+                while current is not None:
+                    following = renderer.submit(schedule)
+                    yield from current.result()
+                    del current
+                    current = following.result()

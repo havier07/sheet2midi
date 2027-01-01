@@ -3,6 +3,7 @@ from collections.abc import Iterable, Sized
 from dataclasses import replace
 from io import BytesIO
 from itertools import pairwise
+from time import monotonic
 from typing import Literal
 
 from PIL import Image
@@ -13,6 +14,7 @@ from backend.pipeline.cv_verifier import rebase_strip
 from backend.pipeline.preprocess import RestoredPage
 
 from . import OMRError
+from ._healing import heal_measures
 from .audiveris_engine import AudiverisEngine
 from .homr_engine import HomrEngine
 from .stitcher import apply_page_context, count_systems, stitch_pages
@@ -151,6 +153,7 @@ class OMRRouter:
     def recognize_page(self, job_id: str, page: RestoredPage, *, page_count=1,
                        before_fusion=None, notify=None, slash_votes=None) -> bytes:
         timeout = omr_deadline(page_count, self.settings.omr_timeout_cpu_sec)
+        deadline = monotonic() + timeout
         name = select_engine(page)
         raw = self._recognize(job_id, page, name, timeout, notify)
         cuts = _paired_rows(page)
@@ -171,7 +174,34 @@ class OMRRouter:
                 raise OMRError("E301", "Incomplete grand staff coverage")
         if before_fusion:
             before_fusion()
-        return apply_page_context(raw, page, job_id, slash_votes)
+        if self.cloud or name != "homr":
+            return apply_page_context(raw, page, job_id, slash_votes)
+
+        # Reread only a system with a verifiable, gap-only discrepancy. The
+        # budget is shared across all retries on this page, never per measure.
+        def after_repair(root):
+            until = min(deadline, monotonic() + 30)
+
+            def reread(gray):
+                remaining = int(until - monotonic())
+                if remaining <= 0:
+                    return None
+                if notify:
+                    notify("Kiểm tra lại khoảng trống trong ô nhịp")
+                with Image.fromarray(gray) as image, BytesIO() as stream:
+                    size = tuple(round(v * 1.15) for v in image.size)
+                    with image.resize(size, Image.Resampling.LANCZOS) as enlarged:
+                        enlarged.save(stream, "PNG")
+                    engine = self.engines["homr"]
+                    run = engine.recognize_once if isinstance(engine, HomrEngine) else engine.recognize
+                    try:
+                        return run(job_id, stream.getvalue(), timeout_sec=remaining)
+                    except (OMRError, ValueError, SyntaxError):
+                        return None  # Optional recovery. Retain the primary warning.
+
+            heal_measures(root, page, reread)
+
+        return apply_page_context(raw, page, job_id, slash_votes, after_repair)
 
     def recognize_pages(self, job_id: str, pages: Iterable[RestoredPage]) -> bytes:
         count = len(pages) if isinstance(pages, Sized) else 1

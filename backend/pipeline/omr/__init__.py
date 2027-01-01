@@ -70,3 +70,4 @@ def run_cli(args: list[str | Path], source: Path, job_id: str, timeout_sec: int,
         tail = [line[-512:].replace(str(source.parent), "<work>") for line in lines]
         raise OMRError("E312", f"{engine} exited with {result.returncode}. " + "\n".join(tail),
                        engine=engine, exit_code=result.returncode, stderr_tail=tail)
+    return result
