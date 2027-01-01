@@ -12,8 +12,9 @@ from lxml import etree
 
 from ._lexicon import PROGRAMS, label
 from ._structure import decimal_text
-from .cv_verifier import barlines, image_position
+from .cv_verifier import _heads, barlines, image_position
 from .omr._notation import _glyph
+from .sanitizer import _pitch, _set_ties
 from .text_ocr import ScriptAwareOCR, TextRegion
 from .unfolder import _read_part
 
@@ -223,23 +224,124 @@ def _arpeggios(events, gray, s):
             mark.set("direction", direction)
 
 
+def _arc(ink, left, right, y, side, s):
+    """A thin curved trace bows away from the head, then returns to it."""
+    # Look outside the chord. Straight staff lines alone have no sagitta.
+    x = np.rint(np.linspace(left, right, 25)).astype(int)
+    depth = np.arange(round(.55*s), round(1.8*s))
+    rows = y + side*depth
+    if rows.min() < 0 or rows.max() >= len(ink):
+        return False
+    strip = ink[rows[:, None], x]
+    strip[strip.mean(axis=1) > .9] = 0
+    profile = np.where(strip, depth[:, None], 0).max(axis=0)
+    peak = np.median(profile[9:16])
+    return (np.count_nonzero(profile) >= 20 and
+            max(np.median(profile[:4]), np.median(profile[-4:])) + .18*s < peak and
+            np.median(strip.sum(axis=0)) <= .45*s)
+
+
+def _paired_arcs(gray, s, first, second):
+    points = [[image_position(n) for n in group] for group in (first, second)]
+    if not all(p for group in points for p in group):
+        return False
+    a, b = (round(np.median([p[0] for p in group])) for group in points)
+    if not 3*s < b-a < 8*s:
+        return False
+    top = max(0, min(y for group in points for _, y in group)-6*s)
+    bottom = max(y for group in points for _, y in group)+3*s
+    left = max(0, a-2*s)
+    ink = (gray[top:bottom, left:b+2*s] < 155).astype(np.uint8)
+    if not ink.size:
+        return False
+    cells, _ = _heads(ink, s)
+    heads = [h for cell in cells.values() for h in cell
+             if abs(h.x+left-a) < s and h.width >= .9*s]
+    if len(heads) != len(first):
+        return False
+    x = round(np.median([h.x for h in heads]))
+    high, low = min(h.y for h in heads), max(h.y for h in heads)
+    # Adjacent heads may merge at the destination. Check ink there directly.
+    u = b-left
+    if u+s >= ink.shape[1] or high < 6*s or low+2*s >= len(ink):
+        return False
+    pad = round(.3*s)
+    if any(ink[h.y-pad:h.y+pad, u-pad:u+pad].mean() < .75 for h in heads):
+        return False
+    l, r = x+round(.8*s), u-round(.8*s)
+    if r-l < s:
+        return False
+    # Require one isolated up-stem beam and clear paper above it. A real
+    # over-beam slur, a second beam or ambiguous ink vetoes the repair.
+    band = ink[high-6*s:high-round(2.2*s), l:r]
+    first_ink = band.argmax(axis=0)
+    thickness = band.sum(axis=0)
+    last_ink = len(band)-1-band[::-1].argmax(axis=0)
+    if (first_ink.min() < s or np.ptp(first_ink) > s or
+            np.any(last_ink-first_ink+1 != thickness) or
+            not np.all((thickness >= .35*s) & (thickness <= .9*s))):
+        return False
+    return _arc(ink, l, r, high, -1, s) and _arc(ink, l, r, low, 1, s)
+
+
+def _chord_ties(events, gray, s):
+    """Disambiguate a single short HOMR slur between two beamed chords."""
+    groups = defaultdict(list)
+    for e in events:
+        if e.node.tag == "note" and e.duration_q:
+            groups[e.staff, e.voice, e.onset_q].append(e)
+    for (staff, voice, _), group in groups.items():
+        if len(group) != 2 or group[0].node.findtext("beam") != "begin":
+            continue
+        first = [e.node for e in group]
+        second = [e.node for e in groups.get((staff, voice, group[0].end_q), ())]
+        if (len(second) < 2 or second[0].findtext("beam") != "end"
+                or any(e.end_q != group[0].end_q for e in group)):
+            continue
+        starts, stops = ([m for n in chord for m in n.findall("notations/slur")]
+                         for chord in (first, second))
+        if (len(starts) != 1 or len(stops) != 1 or starts[0].get("type") != "start"
+                or stops[0].get("type") != "stop"
+                or starts[0].get("number", "1") != stops[0].get("number", "1")):
+            continue
+        dest = {_pitch(n): n for n in second}
+        keys = {_pitch(n) for n in first}
+        if (len(keys) != 2 or None in dest or len(dest) != len(second)
+                or not keys.issubset(dest)):
+            continue
+        pairs = [(n, dest[_pitch(n)]) for n in first]
+        kinds = {n: {m.get("type") for m in n.iter("tie", "tied")} for n in first+second}
+        if any("start" in kinds[a] or "stop" in kinds[b] for a, b in pairs):
+            continue
+        if not _paired_arcs(gray, s, first, second):
+            continue
+        for mark in starts+stops:
+            mark.getparent().remove(mark)
+        for a, b in pairs:
+            _set_ties(a, kinds[a] | {"start"})
+            _set_ties(b, kinds[b] | {"stop"})
+
+
 @dataclass
 class _System:
     bars: list
     edges: list
 
-    def locate(self, x, stop=False):
+    def locate(self, x, stop=False, *, staff=None):
         idx = min(len(self.bars)-1, max(0, bisect_right(self.edges, x)-1))
         bar = self.bars[idx]
         attacks = defaultdict(list)
+        preferred = defaultdict(list)
         for e in bar.events:
             if e.duration_q and (p := image_position(e.node)):
                 attacks[e.onset_q].append(p[0])
+                if staff is not None and e.staff == staff:
+                    preferred[e.onset_q].append(p[0])
         # HOMR attention can jump back to an earlier stem. Such a point
         # must not move a release past the next attack in reading order.
         anchors = []
         for q, xs in sorted(attacks.items()):
-            u = round(np.median(xs))
+            u = round(np.median(preferred.get(q, xs)))
             if not anchors or u > anchors[-1][0]:
                 anchors.append((u, q))
         if stop:
@@ -247,6 +349,26 @@ class _System:
         if not anchors:
             return bar, Fraction(0)
         return bar, min(anchors, key=lambda a: (abs(x-a[0]), a[1]))[1]
+
+
+def _pedal_spans(system, pairs):
+    # Ped. is aligned with the bass attack. A displaced treble attention
+    # point must not average that attack back into the preceding beat.
+    starts = [system.locate(x, staff="2") for x, _ in pairs]
+    for i, (start, (_, x)) in enumerate(zip(starts, pairs)):
+        bar, q = start
+        end, release = system.locate(x, True)
+        if end is bar:
+            # Reserve up to an eighth for the release glyph, including
+            # repedalling across a barline. Keep short spans positive.
+            limit = bar.duration
+            if i+1 < len(starts) and starts[i+1][0] is bar:
+                limit = starts[i+1][1]
+            if limit > q and (i+1 < len(starts) or release >= bar.duration):
+                release = min(release, limit - min(Fraction(1, 2), (limit-q)/2))
+        elif i+1 < len(starts) and starts[i+1][0] is end and release >= starts[i+1][1]:
+            end, release = bar, bar.duration - min(Fraction(1, 2), (bar.duration-q)/2)
+        _span(start, (end, release), "pedal", "start", 2)
 
 
 def _put(bar, q, tag, kind, staff, text=None, placement="below"):
@@ -318,6 +440,7 @@ def restore_symbols(root, page, size, job_id=None):
     for i, (start, end) in enumerate(pairwise(breaks)):
         for bar in bars[start:end]:
             _arpeggios(bar.events, g, s)
+            _chord_ties(bar.events, g, s)
         first, last = i*size, i*size+size-1
         top, bottom = rows[first][0], rows[last][1]
         edges = barlines(g[top:bottom] < 155, s)
@@ -336,12 +459,7 @@ def restore_symbols(root, page, size, job_id=None):
             stats = _components(g, a, b)
             if pedal and staff == 2:
                 pairs = _pedals(page, stats, s, ocr, patterns)
-                for k, (x, u) in enumerate(pairs):
-                    release = system.locate(u, True)
-                    if k+1 < len(pairs):
-                        following = system.locate(pairs[k+1][0])
-                        release = min(release, following, key=lambda p: (p[0].index, p[1]))
-                    _span(system.locate(x), release, "pedal", "start", 2)
+                _pedal_spans(system, pairs)
             # Adjacent systems share whitespace. A hairpin or dashed row
             # belongs to the nearer staff, a pedal always to the one above.
             if placement == "above" and first:

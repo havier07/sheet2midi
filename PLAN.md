@@ -6,7 +6,7 @@
 ## Track 0 — Polish & Bugfix trước khi chuyển kiến trúc (`v4.6`)
 - [x] **UI-1 (Studio Core & Pre-flight):** Gỡ 3-Strike Piano Roll (`>= 58–60 FPS`, hết nhảy đầu phát & rung playhead), Pan khung nốt, Toggle trượt mượt, Motion `@keyframes` thật cho mọi popover/modal, `ToggleSwitch`, Web Audio DSP 400% + Limiter/Bass/Reverb/Smart Beat, phím tắt YouTube (`0–9`, `±5s`), Pre-flight Import + `page_range` + Hover Marquee.
 - [x] **UI-2 (HITL Studio Pro):** Gộp Ribbon Editor (nút nốt nhạc SVG, `♯/♭/♮` và `.` khóa theo khả năng API, Undo/Redo, nhảy thẳng tới ô cảnh báo OMR), Audible Preview, đồng bộ cuộn hai bên, Spotlight Ảnh nguồn + Resizable Split Pane.
-- [ ] **OPT-5.1 (Vá 5 lỗi thật trên *Waiting For Love*):** 12/12 mũi tên arpeggio trên SVG, gộp 1 hàng gạch đứt `(cresc.)` M75, hết đè pedal M100/M102 & ranh giới ô, M176 đủ 8 tie / 0 slur thừa, khôi phục nốt `D3` phách 4.5 M174.
+- [x] **OPT-5.1 (Waiting For Love):** SVG có 12/12 mũi tên, một hàng gạch (cresc.) M75 và một tempo 120. Tách pedal M100/M102 và ranh giới ô. M176 đủ 8 tie, 0 slur. Xác nhận D3 phách 4.5 M174. Khóa cache opt5.1. [Nghiệm thu](tmp_out/opt5_1/comparison.json).
 
 ## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)
 - [ ] **M0:** Kiểm toán đồ thị ONNX của HOMR (KV-Cache / INT8) & chốt bảng 64 nhãn `s2m-symnet`.

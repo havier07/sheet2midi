@@ -351,12 +351,38 @@ def _target(root, staffs, source):
     return result
 
 
+def _split_repeated_extenders(root):
+    """Verovio imports parenthesized continuation words as a second extender."""
+    measures = list(root.iter(_MEI + "measure"))
+    pending = {}
+    for index, measure in enumerate(measures):
+        for mark in measure:
+            if mark.tag not in (_MEI + "dynam", _MEI + "dir"):
+                continue
+            span = re.fullmatch(r"(\d+)m\+([\d.]+)", mark.get("tstamp2", ""))
+            if not span or mark.get("lform") != "dashed" or mark.get("extender") != "true":
+                continue
+            words = "".join(mark.itertext()).strip()
+            end = (index + int(span[1]), span[2], mark.get("staff"), mark.get("place"))
+            start = mark.get("tstamp")
+            if words.startswith("(") and words.endswith(")") and start:
+                previous = pending.pop((end, words[1:-1].strip()), None)
+                if previous and previous[0] < index:
+                    origin, first = previous
+                    # Keep both labels after reflow, but give each its own
+                    # segment. The playback spanner in MusicXML stays intact.
+                    first.set("tstamp2", f"{index-origin}m+{start}")
+            elif words:
+                pending[end, words] = index, mark
+
+
 def _normalize_mei(raw):
     root = safe_parse_xml(raw.encode("utf-8"))
     if root.tag != _MEI + "mei":
         raise ValueError("E402: invalid MEI document")
     # Serialize the root alone, without Verovio's development-schema PIs.
     root.set("meiversion", "5.1")
+    _split_repeated_extenders(root)
     for app in root.iter(_MEI + "application"):
         app.attrib.pop("isodate", None)
         if app.get("version"):

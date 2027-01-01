@@ -90,13 +90,21 @@ def upload_hash(pages, direct):
     return hashlib.sha256(bytes.fromhex("".join(hashes))).hexdigest()
 
 
+_OMR_CACHE_VERSION = "opt5.1"
+
+
+def _upload_lookup(sha256, indices):
+    # The preflight has only a digest and page selection, no media type.
+    return _OMR_CACHE_VERSION + ":" + sha256 + str(indices)
+
+
 @router.get("/cache-check")
 def cache_check(request: Request, content_hash: str, page_range: str = ""):
     if not re.fullmatch("[a-fA-F0-9]{64}", content_hash):
         reject()
     state = request.app.state
     indices = page_indices(page_range, state.config.max_pages_per_job)
-    hit = state.jobs.cached_upload(content_hash.lower() + str(indices))
+    hit = state.jobs.cached_upload(_upload_lookup(content_hash.lower(), indices))
     return Response(json.dumps({"cache_hit": hit}), media_type="application/json",
                     headers={"Cache-Control": "no-store"})
 
@@ -122,7 +130,7 @@ def prepare(pages, multi, corners, options, webhook, direct=False):
     # All editable jobs need original compiler options and audit repairs.
     digest.update(b"s5a-editor-v1\0")
     if direct or kinds[0] == "pdf" or kinds[0] in IMAGES:
-        digest.update(b"opt2-omr-v1\0")
+        digest.update(_OMR_CACHE_VERSION.encode("ascii") + b"\0")
     if direct:
         digest.update(b"direct-v1")
         for item in pages:
@@ -211,7 +219,7 @@ async def submit(request: Request):
     kind, digest = await asyncio.to_thread(prepare, pages, bool(multi), corners, options, webhook, bool(direct))
     lookup = None
     if not options and corners is None:
-        lookup = await asyncio.to_thread(upload_hash, pages, bool(direct)) + str(indices)
+        lookup = _upload_lookup(await asyncio.to_thread(upload_hash, pages, bool(direct)), indices)
     if indices:
         if len(pages) != 1 or kind not in {"pdf", "direct"}:
             reject()
