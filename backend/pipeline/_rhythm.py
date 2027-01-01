@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from decimal import Inexact
 from fractions import Fraction
 from itertools import count as counter
+from itertools import pairwise
 from math import lcm
 
 from lxml import etree
@@ -20,6 +21,7 @@ class RhythmEvidence:
     blank: set = field(default_factory=set)
     watermark: set = field(default_factory=set)
     tuplet_hints: dict = field(default_factory=dict)
+    single_beams: set = field(default_factory=set)
 
 
 def voice_of(note) -> Voice:
@@ -95,6 +97,8 @@ def _options(groups, lengths, hints):
                    for g in groups[i:i+count] for n in g[1:]):
                 continue
             hint = hints.get(head)
+            if (hint and hint != count) or any(n in hints for n in run[1:]):
+                continue  # Never consume a conflicting bracket as part of a longer group.
             mods = [n.find("time-modification") for n in run]
             types = {n.findtext("type") for n in run}
             old = sum(lengths[i:i+count], ZERO)
@@ -136,13 +140,17 @@ def _options(groups, lengths, hints):
             yield i, count, kind, normal * _VALUE[kind] - old, int(hint == count)
 
 
-def _solve(groups, lengths, target, hints):
+def _solve(groups, lengths, target, hints, *, multi_staff=False):
     """Exact, bounded DAG over (next onset index, accumulated duration delta)."""
     needed = target - sum(lengths, ZERO)
     if not needed or len(groups) > 128:
         return ()
     options = defaultdict(list)
     for i, count, kind, delta, supported in _options(groups, lengths, hints):
+        if multi_staff and kind == "quarter" and (count == 3 or not supported):
+            # Never reinterpret five quarters as an unmarked quintuplet
+            # after rejecting a pair of triplets.
+            continue
         options[i].append((count, kind, delta, supported))
     if not options:
         return ()
@@ -291,9 +299,87 @@ def _check_heads(groups, lengths, target, evidence, log):
     return total - lengths.pop(i)
 
 
+def _quarter_run(run, *, encoded):
+    for chord, endpoint in zip(run, ("start", None, "stop"), strict=True):
+        for note in chord:
+            if (note.find("pitch") is None or note.findtext("type") != "quarter"
+                    or note.find("beam") is not None or note.find("dot") is not None):
+                return False
+            mod = note.find("time-modification")
+            if encoded:
+                if mod is None or (mod.findtext("actual-notes"), mod.findtext("normal-notes")) != ("3", "2"):
+                    return False
+            elif mod is not None:
+                return False
+            for mark in note.findall("notations/tuplet"):
+                if mark.get("type") != endpoint or mark.get("number", "1") != "1":
+                    return False
+    return True
+
+
+def _paired_triplets(lanes, hints):
+    """A unique common onset, one bracket per staff and exactly four beats.
+
+    One staff may already have its 3:2 ratio. Never rewrite that staff or
+    use a five-beat sum alone to guess which three quarters were grouped.
+    """
+    if len(lanes) != 2 or not hints or not any(lane[4] == 5 for lane in lanes):
+        return {}
+    candidates = []
+    for _, groups, lengths, gaps, total, _ in lanes:
+        if gaps or total not in (4, 5):
+            return {}
+        starts = {}
+        expected = Fraction(2, 3) if total == 4 else Fraction(1)
+        onset = ZERO
+        for i, length in enumerate(lengths):
+            run = groups[i:i+3]
+            if (len(run) == 3 and hints.get(run[0][0]) == 3
+                    and lengths[i:i+3] == [expected]*3
+                    and _quarter_run(run, encoded=total == 4)):
+                starts[onset] = i
+            onset += length
+        candidates.append(starts)
+    common = candidates[0].keys() & candidates[1].keys()
+    if len(common) != 1:
+        return {}
+    onset = common.pop()
+    return {lane[0]: ((starts[onset], 3, "quarter"),)
+            for lane, starts in zip(lanes, candidates, strict=True) if lane[4] == 5}
+
+
+def _correct_beam(groups, lengths, evidence, divisions, durations):
+    """Only an isolated pair of sixteenths can supply the missing half beat."""
+    pairs = []
+    for i in range(len(groups)-1):
+        pair = groups[i:i+2]
+        if ((pair[0][0], pair[1][0]) in evidence.single_beams
+                and lengths[i:i+2] == [Fraction(1, 4)]*2
+                and all(n.findtext("type") == "16th" and n.find("pitch") is not None
+                        and n.find("dot") is None and n.find("time-modification") is None
+                        and n.find("notations/tuplet") is None
+                        and (n.find("chord") is not None and n.find("beam") is None
+                             or [(b.get("number", "1"), b.text) for b in n.iterfind("beam")]
+                             == [("1", kind), ("2", kind)])
+                        for chord, kind in zip(pair, ("begin", "end"), strict=True) for n in chord)):
+            pairs.append(i)
+    if len(pairs) != 1:
+        return False
+    i = pairs[0]
+    for group in groups[i:i+2]:
+        for n in group:
+            n.find("type").text = "eighth"
+            durations[n.find("duration")] = divisions/2
+            if (beam := n.find("beam[@number='2']")) is not None:
+                n.remove(beam)
+    lengths[i:i+2] = [Fraction(1, 2)]*2
+    return True
+
+
 def repair_rhythm(part, evidence, log, *, homr=False):
     """Repair prior to audit padding. Keep XSD divisions integral even for 7:4."""
     divisions, meters = Fraction(1), {"*": Fraction(4)}
+    four_four = False
     durations = {}
     for bar in part.iterfind("measure"):
         dynamic = False
@@ -302,6 +388,8 @@ def repair_rhythm(part, evidence, log, *, homr=False):
                 dynamic |= any(n.tag == "note" for n in attr.itersiblings(preceding=True))
             divisions = Fraction(attr.findtext("divisions", str(divisions)))
             for time in attr.iterfind("time"):
+                four_four = ("number" not in time.attrib and len(time.findall("beats")) == 1
+                             and time.findtext("beats") == time.findtext("beat-type") == "4")
                 if "number" not in time.attrib:
                     meters.clear()
                 meters[time.get("number", "*")] = _meter(time)
@@ -309,6 +397,8 @@ def repair_rhythm(part, evidence, log, *, homr=False):
                 or any("cadenza" in (n.text or "").casefold() for n in bar.iter("words"))):
             continue
         lanes = _lanes(bar, divisions)
+        multi_staff = len({lane[0][0] for lane in lanes}) > 1
+        paired = _paired_triplets(lanes, evidence.tuplet_hints) if multi_staff and four_four else {}
         # HOMR aligns systems by inserting unvoiced gaps into otherwise full
         # staves. Only remove mirrored overflow, never legitimate delayed entries.
         mirrored = (homr and len(lanes) > 1 and len({lane[4] for lane in lanes}) == 1
@@ -323,10 +413,20 @@ def repair_rhythm(part, evidence, log, *, homr=False):
             target = meters.get(key[0], meters.get("*"))
             if not target or (gaps and not mirrored):
                 continue
-            total = _check_heads(groups, lengths, target, evidence, log)
+            total = end if paired else _check_heads(groups, lengths, target, evidence, log)
+            if (four_four and not gaps and target-total == Fraction(1, 2)
+                    and evidence.single_beams
+                    and _correct_beam(groups, lengths, evidence, divisions, durations)):
+                total = target
+                log.append({"action": "BEAM_LEVEL_CORRECTED", "measure": bar.get("number"),
+                            "voice": key[1]})
             if total == target and evidence.tuplet_hints:
                 _restore_brackets(groups, lengths, evidence.tuplet_hints)
-            plan = _solve(groups, lengths, target, evidence.tuplet_hints)
+            # A forward can shift the other hand relative to the printed
+            # bracket. Keep the beam/ratio repair but do not infer a group
+            # from image coordinates on a padded timeline.
+            hints = {} if mirrored else evidence.tuplet_hints
+            plan = paired.get(key) or _solve(groups, lengths, target, hints, multi_staff=multi_staff)
             for i, count, kind in plan:
                 _write_group(groups[i:i+count], kind, divisions, durations)
                 log.append({"action": "TUPLET_RESTORED", "measure": bar.get("number"),
@@ -489,7 +589,7 @@ def _join_cross_staff_voices(bar):
             continue
         intervals = [(onset, bar.end_at[n], voice_of(n)) for onset, n in bar.events
                      if n in bar.end_at and voice_of(n)[1] == name and n.find("chord") is None]
-        if not intervals or any(left[1] > right[0] for left, right in zip(intervals, intervals[1:])):
+        if not intervals or any(left[1] > right[0] for left, right in pairwise(intervals)):
             continue  # Independent simultaneous voices sharing a number.
         last = intervals[-1][2]
         bar.ends[last] = max(bar.ends.pop(k) for k in keys)

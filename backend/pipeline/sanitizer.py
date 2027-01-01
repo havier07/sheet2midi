@@ -240,8 +240,27 @@ class MusicalSanityFilter:
             self._directions(bar)
 
 
+def _sync_tied(note, kinds):
+    """Close the incoming arc before opening the outgoing one in Verovio."""
+    ordered = [kind for kind in ("stop", "start") if kind in kinds]
+    marks = [m for m in note.findall("notations/tied") if m.get("type") in ("start", "stop")]
+    if [m.get("type") for m in marks] == ordered:
+        return
+    if len(marks) == 2 and [m.get("type") for m in reversed(marks)] == ordered:
+        marks[0].addprevious(marks[1])
+        return
+    existing = {m.get("type"): m for m in marks}
+    for mark in marks:
+        _remove(mark)
+    for kind in ordered:
+        mark = existing.get(kind)
+        if mark is None:
+            mark = etree.Element("tied", type=kind)
+        notation(note).append(mark)
+
+
 def _set_ties(note, kinds):
-    """Insert playback ties in the XSD slot before instrument, voice and type."""
+    """Keep sound and notation in the same order, respecting their XSD slots."""
     existing = {el.get("type"): el for el in note.findall("tie")}
     for tie in note.findall("tie"):
         note.remove(tie)
@@ -257,6 +276,28 @@ def _set_ties(note, kinds):
                 tie = etree.Element("tie", type=kind)
             anchor.addnext(tie)
             anchor = tie
+    _sync_tied(note, kinds)
+
+
+def _clean_tie_pair(start, stop, sanity):
+    # Only adjacent, matched pitches reach here. Preserve legitimate outer
+    # slurs, and let the engraver choose a side when the endpoints disagree.
+    a = start.find("notations/tied[@type='start']")
+    b = stop.find("notations/tied[@type='stop']")
+    sides = {side for m in (a, b) for side in
+             (m.get("placement"), {"over": "above", "under": "below"}.get(m.get("orientation")))
+             if side}
+    if len(sides) > 1:
+        for m in (a, b):
+            m.attrib.pop("placement", None)
+            m.attrib.pop("orientation", None)
+    ends = {m.get("number", "1"): m for m in stop.findall("notations/slur[@type='stop']")}
+    for mark in start.findall("notations/slur[@type='start']"):
+        end = ends.get(mark.get("number", "1"))
+        if end is not None:
+            sanity.record(mark, "duplicate_tie_slur_removed")
+            _remove(mark)
+            _remove(end)
 
 
 def _tie_events(bar, sanity):
@@ -292,12 +333,16 @@ def _ties(bars: list[Measure], sanity: MusicalSanityFilter, *, linear=True):
     # consume the pending starts on the other pitches or on another staff.
     previous = {}
     pending = {}
+    confirmed = defaultdict(set)
+    pairs = []
     for bar in bars:
         for onset, note, key in _tie_events(bar, sanity):
-            if not linear:
-                continue
             marks = note.findall("tie") + note.findall("notations/tied")
             kinds = {mark.get("type") for mark in marks} & {"start", "stop"}
+            if not linear:
+                if kinds:
+                    _set_ties(note, kinds)
+                continue
             prior = None
             if key in previous:
                 old_bar, old_note = previous[key]
@@ -307,23 +352,18 @@ def _ties(bars: list[Measure], sanity: MusicalSanityFilter, *, linear=True):
                           and end == old_bar.ends.get(voice_of(note)))
                 if same_bar or across:
                     prior = old_note
-            if prior in pending:
-                del pending[prior]
-                kinds.add("stop")
+            if prior is not None and (prior in pending or "stop" in kinds):
+                pending.pop(prior, None)
+                confirmed[prior].add("start")
+                confirmed[note].add("stop")
+                pairs.append((prior, note))
             elif "stop" in kinds:
-                if prior is not None:
-                    prior_kinds = {el.get("type") for el in prior.findall("tie")}
-                    _set_ties(prior, prior_kinds | {"start"})
-                else:
-                    kinds.remove("stop")
-                    for mark in marks:
-                        if mark.get("type") == "stop":
-                            sanity.record(mark, "orphan_symbol")
-                            _remove(mark)
+                for mark in marks:
+                    if mark.get("type") == "stop":
+                        sanity.record(mark, "orphan_symbol")
+                        _remove(mark)
             if "start" in kinds:
                 pending[note] = None
-            if kinds or marks:
-                _set_ties(note, kinds)
             previous[key] = bar, note
     for note in pending:
         for mark in note.findall("tie[@type='start']") + note.findall("notations/tied[@type='start']"):
@@ -333,6 +373,11 @@ def _ties(bars: list[Measure], sanity: MusicalSanityFilter, *, linear=True):
         marks = notation(note)
         if marks.find("tied[@type='let-ring']") is None:
             etree.SubElement(marks, "tied", type="let-ring")
+    # Do not synthesize a second orphan when only one source mark existed.
+    for note, kinds in confirmed.items():
+        _set_ties(note, kinds)
+    for start, stop in pairs:
+        _clean_tie_pair(start, stop, sanity)
 
 
 def _signature(key):

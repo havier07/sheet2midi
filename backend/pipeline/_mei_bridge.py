@@ -15,7 +15,7 @@ from backend.core.security import safe_parse_xml
 
 from ._rhythm import _set_voice, voice_of
 from .ingestion import parse_musicxml
-from .sanitizer import _SEMITONES, lyric_id
+from .sanitizer import _SEMITONES, _sync_tied, lyric_id
 from .unfolder import _read_part
 
 _ID = "{http://www.w3.org/XML/1998/namespace}id"
@@ -177,6 +177,10 @@ def _prepare(root):
                     continue
                 # Never rely on a source xml:id surviving an importer.
                 item.attrib.pop("id", None)
+                # Older clean scores can have stop/start for playback but
+                # start/stop for display. Normalize only the rendering copy.
+                if item.find("tie") is not None:
+                    _sync_tied(item, {m.get("type") for m in item.iter("tie", "tied")})
                 if item.find("type") is None and item.find("rest[@measure='yes']") is None:
                     duration = Q(item.findtext("duration", "0")) / div
                     name = "eighth" if item.find("grace") is not None else _VALUES.get(duration)

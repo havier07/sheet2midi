@@ -1,42 +1,41 @@
-# Sheet2Midi · OPT-4 · 01/01/2027
+# Sheet2Midi · OPT-5 · 01/01/2027
 
-[Nhật ký S0–S5B](docs/history/status_archive_s0_s5b.md) · [OPT-1–3](docs/history/status_archive_opt1_opt3.md)
+[Nhật ký S0–S5B](docs/history/status_archive_s0_s5b.md) · [OPT-1–3](docs/history/status_archive_opt1_opt3.md) · [Đối chứng OPT-4](tmp_out/opt4/comparison.json) · [Đối chiếu OPT-5](tmp_out/opt5/comparison.json)
 
 ## Cảm Ơn Người Đã Thức Cùng Tôi và Waiting For Love
 
-Windows local, CPU. 9 trang vector PDFKit, 176 ô. Trang 1/3/5 có 32/59/41 đối tượng path, không có chữ trích được. Đo trước trên ba trang, sau đó chạy HOMR thật cả 9 trang và 3 trang Noir. Cột trước dùng kết quả trước sửa của trang 1/3/5 và XML HOMR thô của 6 trang còn lại, ghép lại khi tắt phần khôi phục OPT-4. Khi chạy lại phần sau OMR, đối chiếu từng pixel của ảnh dựng lại với đầu vào đã lưu. [Log nhận diện](tmp_out/opt4/read.log) · [Đối chiếu](tmp_out/opt4/comparison.json) · [Hiện vật](tmp_out/opt4/full/compiled/).
+[HOMR CPU](tmp_out/opt5/read.log) nhận dạng lại 9 trang trong 385,41 s. XML thô trùng từng byte với OPT-4. [Ghép và biên dịch](tmp_out/opt5/finish-final.log) từ XML mới, kiểm tra từng pixel gray_clean với ảnh đã lưu. [Báo cáo](tmp_out/opt5/full/report.json) · [MIDI và MEI](tmp_out/opt5/full/compiled/) · [SVG](tmp_out/opt5/full/svg/).
 
-| Chỉ tiêu | Trước | OPT-4 |
+| Chỉ tiêu | OPT-4 | OPT-5 |
 |---|---|---|
-| Trang 5, 25 ô | Audiveris 67,60 s | HOMR 36,92 s, cả bản 9/9 HOMR |
-| Tay trái M87–98 sau sanitizer | 0 đầu chùm, 69/92 nốt chính có beam | 23 đầu chùm, 92/92, 23 chùm trong MEI |
-| Trang 5, staccato / accent | 18 / 25 | 0 / 25, PDF có 25 dấu > |
-| Pedal | 29 nhấn / 32 nhả, chỉ ở trang 5 | 195/195 cặp, 390 CC64 đúng thứ tự và reset cuối cả hai MIDI |
-| Hairpin | 0 | 9/9 tại M5, 18, 26, 42, 51, 83, 116, 124, 148 |
-| Dải cresc. | 0 | 2/2, M74–75 có (cresc.) nối hệ và M163–164 |
-| Hướng arpeggio | 0, M27 có dấu trơn trên một nốt | 12/12 hướng lên, M27–32 và M133–138 |
-| Tempo, tiêu đề | OPT-1 đã đọc J = 120, đặt ở M2, tiêu đề trống | M1, 500000 µs/quarter ở tick 0, đúng tiêu đề NFC và dòng Phùng Khánh Linh và Avicii |
-| Attributes đầu trang | Còn staff-details tại M87 | Không lặp tại 8/8 ranh giới |
-| Biên dịch | — | XSD 4.0 đạt, 2801/2801 ID, 2667 sự kiện, PPQN 960, sai lệch tối đa 3,33 × 10⁻¹¹ ms |
+| Cảnh báo trường độ trên 176 ô | 0 | 0 |
+| Ngoặc có số 3 ở 8 ô, cả hai tay | 16/16 | 16/16 |
+| Ngoặc CV nhận độc lập | 4/16 | 16/16 |
+| Khôi phục khi xóa tỷ lệ và dấu nhóm trên bản sao | 12/16 | 16/16 |
+| Tie tự nối trong MEI | 10 | 0 |
+| Cặp đầu cuối tie khớp sync_map | 68/88 | 88/88, SVG vẽ đủ |
+| M176 | 4 phách mỗi tay, 3 tie tự nối | 4 phách mỗi tay, 6/6 tie đúng |
 
-**Nguyên nhân** · Hai khoảng trống trang 5 chỉ còn 18 và 6 hàng trắng so với ngưỡng 20. Các vạch xuyên khuông xác nhận 6 cặp độc lập. Router giữ HOMR theo tài liệu khi còn bằng chứng cặp, giữ Audiveris cho hệ lớn và khuông một dòng. Trên XML Audiveris, beam có cả trên thành viên hợp âm, mất đầu chùm khi lọc. Đếm đường vẽ gốc độc lập cho thấy cả 12 chóp mũi tên cùng hình dạng. CV dùng gray_clean và tọa độ imgpos, giữ nguyên khi thiếu căn cứ. Đồng bộ theo phân số và divisions. [Đường vẽ](tmp_out/opt4/paths.json) · [Báo cáo](tmp_out/opt4/full/report.json).
+**Chẩn đoán** · M49, 50, 57, 58, 122, 123, 130, 131 đã có 3:2 và thẻ tuplet lặp trên thành viên hợp âm, OPT-4 đã gom về nốt chính. [Đường vẽ PDF](tmp_out/opt5/vector.json) xác nhận 16 ngoặc và một beam ở M176. CV đo dốc và hướng móc riêng cho từng khuông. Chỉ sửa liên ba khi hai tay đồng thuận duy nhất về vị trí và đủ 4 phách theo Fraction. M176 gốc giữ hai móc đơn. Mô phỏng hai móc kép trên cùng ảnh sửa được 7/2 → 4 khi có một gạch liên tục giữa hai thân nốt. [Đo trước/sau](tmp_out/opt5/cv_comparison.json).
 
-**Đo riêng CV ký hiệu** · Một luồng OpenCV, trung vị 3 lần ấm từng trang rồi lấy trung vị các trang, thêm 254,94 ms/trang và 173,36 ms/trang Noir. Lần đầu 1,22 s gồm nạp OCR. [Số đo](tmp_out/opt4/cv_times.json). Nhận diện 9 trang và lưu ảnh, XML thô mất 348,30 s. Thời gian pytest có chồng lấp với nghiệm thu.
+Số ô cân bằng ở bản sao tăng từ 4/8 lên 8/8. Trung vị verify_page khi đo lại cùng ảnh, 3 lượt ấm mỗi trang, 1 luồng OpenCV, từ 137,28 lên 138,05 ms/trang và từ 173,73 lên 173,75 ms/trang Noir.
 
-**Giới hạn** · Verovio bỏ qua 10 tie có cùng điểm đầu và cuối, ở M23, 24, 85, 89, 91, 93, 97 và 176 (3 dấu). Trùng vị trí với bản đối chứng. [Log](tmp_out/opt4/audit.log). Không khẳng định chính xác từng nốt hoặc mọi phách nhả pedal khi thiếu bản chép chuẩn.
+**Dấu nối** · HOMR ghi tied theo thứ tự start rồi stop trên 10 nốt giữa chuỗi. Đóng trước khi mở ở cả tie và tied, dọn slur trùng đúng hai đầu, giữ hướng nhất quán. M34 và M140 vòm trên, M42 và M148 hai vòm đối hướng đúng ảnh nguồn. [Kiểm tra](tmp_out/opt5/audit-final.log).
 
-## Noir
+**Bảo toàn** · 0/8 ranh giới lặp attributes, 195/195 pedal, 390 CC64 và reset, 9/9 hairpin, 2/2 spanner, 12/12 arpeggio lên. Trang 5 giữ 23 chùm tay trái, 25 accent và 0 staccato. XSD 4.0 đạt, 2801/2801 ID, PPQN 960, 2667 Note-On/Off mỗi loại, sai lệch tối đa 3,33 × 10⁻¹¹ ms. Hai MIDI trùng SHA-256 với OPT-4.
 
-[Ba trang scan](tmp_out/opt4/noir/report.json) · 0 pedal, hairpin, arpeggio và dashes. SHA-256 MusicXML sạch và hai MIDI khớp OPT-3. Giữ ♩ = 88, 23/23 grace slash, M4 mỗi tay 4 phách và 4 chùm, M31 hai nhóm ba hợp âm, 2 ngoặc và 2 số. 859/859 ID, 807 sự kiện, sai lệch 6,67 × 10⁻¹² ms. Còn 12 cảnh báo trường độ tại M8, 10, 22, 32, 34, 38 như trước.
+## Hồi quy
 
-**Crush 2** · Kiểm tra định tuyến trên PDF thật. Cả hai trang (16 và 4 khuông, có khuông 1 dòng) đều chọn Audiveris.
+[Noir](tmp_out/opt5/noir/report.json) · 3 trang HOMR, 120,61 s. MusicXML sạch và cả hai MIDI trùng SHA-256 với OPT-4. XSD đạt, 859/859 ID, 807 sự kiện, 6,67 × 10⁻¹² ms. Giữ tempo 88, 23/23 grace slash, M4 mỗi tay 4 phách, M31 hai ngoặc và hai số. Giữ 12 cảnh báo 9/2 tại M8, 10, 22, 32, 34, 38.
+
+Crush 2 · Chỉ kiểm tra định tuyến như OPT-4. Cả hai trang thật có khuông một dòng, 16 và 4 khuông, đều chọn Audiveris.
 
 ## Kiểm thử
 
 | Lệnh | Kết quả |
 |---|---|
-| pytest tests/test_opt4_cv_symbols.py -q | [33/33](tmp_out/opt4/target-final.log), 12,10 s |
-| pytest -q --tb=short | [504/504 · 267,18 s](tmp_out/opt4/pytest-final.log) |
-| pytest tests/qa_benchmark.py -q | [14/14](tmp_out/opt4/qa.log), 15,31 s |
-| npm.cmd --prefix frontend run build | [TypeScript và Vite đạt](tmp_out/opt4/build.log), Vite 32,58 s |
-| CLI g06.musicxml | 7 sự kiện, PPQN 960, 0 ms |
+| pytest tests/test_opt5_cross_staff_tuplet_and_ties.py -q | [25/25](tmp_out/opt5/target-final.log) |
+| pytest -q --tb=short | [529/529 · 176,68 s](tmp_out/opt5/pytest-final.log) |
+| pytest tests/qa_benchmark.py -q | [14/14](tmp_out/opt5/qa.log) |
+| CLI g06.musicxml | [7 sự kiện, PPQN 960, 0 ms](tmp_out/opt5/cli.log) |
+| npm.cmd --prefix frontend run build | [TypeScript và Vite đạt](tmp_out/opt5/build.log) |

@@ -3,6 +3,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import pairwise
 
 import cv2
 import numpy as np
@@ -139,31 +140,44 @@ def _brackets(page, ink, s):
             l, t, r, b = box.source_bbox
             if (b-t)*h <= 2*s:
                 digits.append(((l+r)*w/2, (t+b)*h/2, int(box.text)))
-    # Look for a centered digit between two short horizontal rules with
-    # inward-facing hooks. Reject continuous staff/ledger lines and beams.
+    # Fit the two rules independently. A slanted bracket can have no
+    # horizontal row spanning the arm. The hooks point towards its staff.
     boxes = cv2.connectedComponentsWithStats(ink)[2][1:]
     x, y, width, height, _ = boxes.T
     arms = boxes[(width >= 1.45*s) & (width <= 18*s) &
-                 (height >= .28*s) & (height <= 1.3*s)].tolist()
-    lefts, rights = {}, {}
+                 (height >= .28*s) & (height <= 2*s)].tolist()
+    lefts, rights = [], []
     for x, y, width, height, _ in arms:
         arm = ink[y:y+height, x:x+width]
-        row = int(arm.sum(1).argmax())
-        if arm[row].mean() < .85 or arm.mean() > .55:
-            continue
         hook = arm.sum(0)
-        if hook.max() < .7*height:
-            continue
         edge = int(hook.argmax())
-        if edge < .2*width:
-            lefts[x+width, y+row] = x
-        elif edge > .8*width:
-            rights[x, y+row] = x+width
-    for (l, cy), start in lefts.items():
-        for (r, ry), end in rights.items():
-            if not (.65*s < r-l < 2.6*s and abs(ry-cy) <= .25*s
-                    and abs((l-start)-(end-r)) <= s):
+        if not (.28*s <= hook[edge] <= 1.3*s and arm.mean() <= .55
+                and (edge < .2*width or edge > .8*width)):
+            continue
+        rows, cols = np.nonzero(arm)
+        keep = abs(cols-edge) > .2*s
+        if not keep.any():
+            continue
+        points = np.column_stack((cols[keep], rows[keep])).astype(np.float32)
+        dx, dy, cx, cy = cv2.fitLine(points, cv2.DIST_L2, 0, .01, .01).ravel().tolist()
+        if abs(dy) > .35*abs(dx):
+            continue
+        slope = dy/dx
+        intercept = cy - slope*cx
+        if np.mean(abs(rows[keep]-intercept-slope*cols[keep]) <= .13*s) < .9:
+            continue
+        side = np.mean(rows[cols == edge]) - intercept - slope*edge
+        if abs(side) < .1*s:
+            continue
+        inner = width if edge < .2*width else 0
+        (lefts if inner else rights).append(
+            (x+inner, y+intercept+slope*inner, slope, 1 if side > 0 else -1, width))
+    for l, ly, ls, side, lw in lefts:
+        for r, ry, rs, other, rw in rights:
+            if not (.65*s < r-l < 2.6*s and side == other and abs(lw-rw) <= s
+                    and abs(ls-rs) < .15 and abs(ry-ly-(ls+rs)*(r-l)/2) <= .25*s):
                 continue
+            cy = round((ly+ry)/2)
             digit = next((n for x, y, n in digits if l < x < r and abs(y-cy) < s), None)
             if digit is None:
                 top = max(0, cy-s)
@@ -174,7 +188,7 @@ def _brackets(page, ink, s):
                 digit = _digit(255-page.gray_clean[top+ys.min():top+ys.max()+1,
                                                     l+xs.min():l+xs.max()+1])
             if digit:
-                yield start, end, cy, digit
+                yield l-lw, r+rw, cy, digit, side
 
 
 def restore_slashes(votes):
@@ -184,6 +198,47 @@ def restore_slashes(votes):
     for grace, score in votes.items():
         if "slash" not in grace.attrib and (score >= .84 or (consistent and score >= .62)):
             grace.set("slash", "yes")
+
+
+def _single_beam(ink, left, right, s):
+    """Look between stems for one continuous thick rule, allowing a slope."""
+    x, y = left
+    u, v = right
+    if not 3*s <= u-x <= 12*s or abs(y-v) > 4*s:
+        return False
+    top, bottom = max(0, min(y, v)-9*s), min(len(ink), max(y, v)+9*s)
+    cols = np.rint(np.linspace(x+.32*(u-x), x+.68*(u-x), 9)).astype(int)
+    centers = []
+    for col in cols:
+        edges = np.flatnonzero(np.diff(ink[top:bottom, col], prepend=0, append=0))
+        runs = [(a, b) for a, b in edges.reshape(-1, 2) if b-a >= .25*s]
+        thick = [(a, b) for a, b in runs if .38*s <= b-a <= .7*s]
+        if len(thick) != 1:
+            return False
+        mid = sum(thick[0])/2
+        if any(run != thick[0] and abs(sum(run)/2-mid) < 1.4*s for run in runs):
+            return False
+        centers.append(top+mid)
+    slope = (centers[-1]-centers[0])/(cols[-1]-cols[0])
+    line = centers[0]+slope*(cols-cols[0])
+    if abs(slope) > .4 or np.max(abs(centers-line)) > .12*s:
+        return False
+    # Require a stem at either end extending towards the heads. A ledger
+    # line, a nearby hairpin or one detached beam must not pass this test.
+    side = 1 if centers[0] < y else -1
+    stems = []
+    for cx, cy in (left, right):
+        xs = np.arange(max(cx-s, 0), min(cx+s+1, ink.shape[1]))
+        ys = np.rint(centers[0]+slope*(xs-cols[0])).astype(int)
+        if np.min((cy-ys)*side) < 1.5*s or ys.min() < 2*s or ys.max()+2*s >= len(ink):
+            return False
+        support = ink[ys + side*np.arange(2*s)[:, None], xs].mean(0)
+        if support.max() < .9:
+            return False
+        stems.append(xs[support.argmax()])
+    xs = np.arange(stems[0], stems[1]+1)
+    ys = np.rint(centers[0]+slope*(xs-cols[0])).astype(int)
+    return ink[ys, xs].mean() >= .95
 
 
 def verify_page(root, page, *, votes=None) -> RhythmEvidence:
@@ -223,9 +278,20 @@ def verify_page(root, page, *, votes=None) -> RhythmEvidence:
         restore_slashes(slashes)
     else:
         votes.update(slashes)
-    for start, end, cy, digit in _brackets(page, ink, s):
+    for notes in voices.values():
+        for (a, x, y), (b, u, v) in pairwise(notes):
+            if (a.findtext("type") == b.findtext("type") == "16th"
+                    and a.findtext("beam[@number='2']") == "begin"
+                    and b.findtext("beam[@number='2']") == "end"
+                    and _single_beam(ink, (x, y), (u, v), s)):
+                evidence.single_beams.add((a, b))
+    for start, end, cy, digit, side in _brackets(page, ink, s):
+        matches = []
         for notes in voices.values():
-            group = [n for n, x, y in notes if start-s <= x <= end+s and abs(cy-y) < 9*s]
+            group = [n for n, x, y in notes if start-s <= x <= end+s
+                     and 0 < (y-cy)*side < 9*s]
             if len(group) == digit:
-                evidence.tuplet_hints[group[0]] = digit
+                matches.append(group[0])
+        if len(matches) == 1:
+            evidence.tuplet_hints[matches[0]] = digit
     return evidence

@@ -639,19 +639,6 @@ def _marks(note):
     return {m.get("type") for m in note.iter("tie", "tied")} & {"start", "stop"}
 
 
-def _tie(note, kind):
-    _set_ties(note, _marks(note) | {kind})
-    if note.find(f"notations/tied[@type='{kind}']") is not None:
-        return
-    notation = note.find("notations")
-    if notation is None:
-        notation = etree.Element("notations")
-        index = next((i for i, n in enumerate(note) if n.tag in {"lyric", "play", "listen"}),
-                     len(note))
-        note.insert(index, notation)
-    notation.insert(0 if kind == "stop" else len(notation), etree.Element("tied", type=kind))
-
-
 def _connect(left, right):
     ends = {}
     for e in left.events:
@@ -662,8 +649,8 @@ def _connect(left, right):
             continue
         start = ends.pop((e.staff, e.voice, _pitch(e.node)), None)
         if start is not None and ("start" in _marks(start) or "stop" in _marks(e.node)):
-            _tie(start, "start")
-            _tie(e.node, "stop")
+            _set_ties(start, _marks(start) | {"start"})
+            _set_ties(e.node, _marks(e.node) | {"stop"})
 
 
 def _complementary(left, right):
