@@ -6,15 +6,8 @@ export function usePresence<T>(value:T, duration=150) {
   const exiting=!!last && !value
   useLayoutEffect(()=>{
     if (value || !last) return keep(value)
-    const media=matchMedia('(prefers-reduced-motion: reduce)')
-    if (media.matches) return keep(value)
-    const finish=()=>keep(value)
-    const timer=setTimeout(finish,duration+150)
-    media.addEventListener('change',finish)
-    return ()=>{
-      clearTimeout(timer)
-      media.removeEventListener('change',finish)
-    }
+    const timer=setTimeout(()=>keep(value),duration+150)
+    return ()=>clearTimeout(timer)
   },[value,last,duration])
   return {
     content:value || last,

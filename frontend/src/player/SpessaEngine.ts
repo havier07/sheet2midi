@@ -53,7 +53,9 @@ export class SpessaEngine {
   private loadingSong = false
   playing = false
   mix: Mix
-  private audition?: number
+  private auditionTimers=new Set<number>()
+  private auditionChannel?:number
+  private auditionRequest=0
   constructor(public score: Score, private notify: () => void, private font: SoundFontProvider = localFont, unlocked?:AudioContext) {
     this.ctx=unlocked
     this.mix = {muted:new Set(), solo:new Set(), transpose:0, speed:1, volume:1.8,
@@ -63,9 +65,7 @@ export class SpessaEngine {
   get start() { return this.mix.loop ? this.score.timing.bars[this.mix.a].ms : 0 }
 
   // The upload dialog can also supply a context resumed by the conversion click.
-  async playFromGesture() {
-    clearTimeout(this.audition)
-    const request = ++this.playRequest
+  private async ready() {
     const ctx = this.ctx ??= new AudioContext({latencyHint:'interactive'})
     const resume = ctx.resume()
     this.loading ??= this.initialize(ctx).catch(error => {
@@ -75,6 +75,12 @@ export class SpessaEngine {
       throw error
     })
     await Promise.all([resume, this.loading])
+    return ctx
+  }
+  async playFromGesture() {
+    this.stopPreview()
+    const request = ++this.playRequest
+    const ctx=await this.ready()
     if (this.disposed || request!==this.playRequest) return
     if (this.position >= this.score.timing.duration) this.position = this.start
     if(ctx.state!=="running") throw new Error("AudioContext chưa chạy")
@@ -120,24 +126,53 @@ export class SpessaEngine {
     })
     await this.loadSong()
   }
-  previewNote(id:string,delta:number) {
-    const e=this.score.sync.events.find(e=>e.musicxml_note_id===id ||
-      e.tied_visual_segments.some(s=>s.musicxml_note_id===id))
-    if(!e || !this.synth || this.disposed) return
-    if(this.playing) this.pause()
-    this.seek(e.start_ms)
-    clearTimeout(this.audition)
-    const pitch=clamp(e.pitch+delta,0,127)
-    this.synth.noteOn(e.channel_abs,pitch,e.velocity)
-    this.audition=window.setTimeout(()=>this.synth?.noteOff(e.channel_abs,pitch),240)
+  stopPreview() {
+    this.auditionRequest++
+    this.auditionTimers.forEach(id=>clearTimeout(id))
+    this.auditionTimers.clear()
+    if(this.auditionChannel!==undefined) this.synth?.controllerChange(this.auditionChannel,120,0)
   }
-  async replaceScore(score:Score, noteId?:string) {
+
+  // Keep auditions off the sequencer channels and out of the offline render.
+  async preview(pitch:number | {ms:number;endMs:number}) {
+    if(this.playing) this.pause()
+    this.stopPreview()
+    const request=this.auditionRequest
+    await this.ready()
+    if(this.disposed || request!==this.auditionRequest) return
+    const synth=this.synth!
+    if(this.auditionChannel===undefined) {
+      const used=new Set(this.score.tracks.map(t=>t.channel))
+      let channel=0
+      while(channel%16===9 || used.has(channel)) channel++
+      for(let n=synth.midiChannels.length;n<=channel;n++) synth.addNewChannel()
+      this.auditionChannel=channel
+    }
+    const channel=this.auditionChannel
+    synth.programChange(channel,0)
+    const schedule=(fn:()=>void,ms:number)=>{
+      if(ms<=0) return fn()
+      const id=window.setTimeout(()=>{this.auditionTimers.delete(id);fn()},ms)
+      this.auditionTimers.add(id)
+    }
+    if(typeof pitch==='number') {
+      synth.noteOn(channel,pitch,90)
+      schedule(()=>synth.noteOff(channel,pitch),250)
+      return
+    }
+    const {ms,endMs}=pitch
+    for(const event of this.score.sync.events) {
+      if(event.start_ms>=endMs || event.end_ms<=ms) continue
+      schedule(()=>synth.noteOn(channel,event.pitch,event.velocity),(event.start_ms-ms)/this.mix.speed)
+      schedule(()=>synth.noteOff(channel,event.pitch),(Math.min(endMs,event.end_ms)-ms)/this.mix.speed)
+    }
+  }
+  async replaceScore(score:Score) {
     if(this.loading) await this.loading
     if(this.disposed) return
-    const edited=score.sync.events.find(e=>e.musicxml_note_id===noteId && noteId)
-    this.position=edited?.start_ms ?? clamp(this.read().ms,0,score.timing.duration)
+    this.position=clamp(this.read().ms,0,score.timing.duration)
     this.cancelClicks()
-    clearTimeout(this.audition)
+    this.stopPreview()
     this.seq?.pause()
     this.synth?.stopAll()
     this.score=score
@@ -146,7 +181,6 @@ export class SpessaEngine {
     this.mix.b=Math.min(this.mix.b,last)
     if(this.seq) {
       await this.loadSong()
-      if(!this.playing && noteId) this.previewNote(noteId,0)
     }
     this.notify()
   }
@@ -256,6 +290,11 @@ export class SpessaEngine {
     this.cancelClicks()
     this.notify()
   }
+  resumeHold() {
+    if(this.disposed || this.playing || !this.seq || this.position>=this.score.timing.duration) return
+    this.playing=true
+    this.begin()
+  }
   stop() { this.pause(); this.seek(this.start) }
   seek(ms: number) {
     const wasCounting = this.counting
@@ -321,7 +360,7 @@ export class SpessaEngine {
     } finally { synth.destroy() }
   }
   destroy() {
-    clearTimeout(this.audition)
+    this.stopPreview()
     this.disposed = true
     this.playing = false
     this.cancelClicks()

@@ -37,14 +37,12 @@
 @keyframes modalIn {from {opacity:0;transform:scale(.94)} to {opacity:1;transform:none}}
 @keyframes modalOut {from {opacity:1;transform:none} to {opacity:0;transform:scale(.94)}}
 @keyframes fadeOut {to {opacity:0}}
-@media (prefers-reduced-motion:no-preference) {
-  .surface {animation:surfaceIn var(--menu-in) both}
-  [data-exit=true]>.surface {animation:surfaceOut var(--menu-out) both}
-  .jobPanel[open]>.surface {animation:modalIn 200ms var(--ease-in) both}
-  .jobPanel[open][data-exit=true]>.surface {animation:modalOut var(--menu-out) both}
-  .jobPanel::backdrop {animation:appear 200ms var(--ease-in) both}
-  .jobPanel[data-exit=true]::backdrop {animation:fadeOut var(--menu-out) both}
-}
+.surface {animation:var(--surface-in,surfaceIn) var(--menu-in) both}
+[data-exit=true]>.surface {animation:var(--surface-out,surfaceOut) var(--menu-out) both}
+.jobPanel[open]>.surface {animation:var(--surface-in,modalIn) var(--fade-time,200ms) var(--ease-in) both}
+.jobPanel[open][data-exit=true]>.surface {animation:var(--surface-out,modalOut) var(--menu-out) both}
+.jobPanel::backdrop {animation:appear var(--fade-time,200ms) var(--ease-in) both}
+.jobPanel[data-exit=true]::backdrop {animation:fadeOut var(--menu-out) both}
 
 .rollDock {flex:none;position:relative;background:#20232a;min-height:1px}
 .rollSlide {display:grid;grid-template-rows:1fr}
@@ -58,11 +56,9 @@ button.follow {bottom:12px;border-radius:50px;padding:6px 14px}
 button.follow[hidden] {display:none}
 @keyframes slideIn {from {grid-template-rows:0fr} to {grid-template-rows:1fr}}
 @keyframes slideOut {from {grid-template-rows:1fr} to {grid-template-rows:0fr}}
-@media(prefers-reduced-motion:no-preference) {
-  .fold svg {transition:transform 280ms cubic-bezier(.22,1,.36,1)}
-  .rollSlide {animation:slideIn 280ms cubic-bezier(.22,1,.36,1) both}
-  .rollSlide[data-exit=true] {animation-name:slideOut}
-}
+.fold svg {transition:transform var(--move-time,280ms) cubic-bezier(.22,1,.36,1)}
+.rollSlide {animation:var(--surface-in,slideIn) var(--fade-time,280ms) cubic-bezier(.22,1,.36,1) both}
+.rollSlide[data-exit=true] {animation-name:var(--surface-out,slideOut)}
 .seekTrack {flex:1;min-width:0;position:relative;display:flex}
 .hint.seekHint {position:absolute;bottom:100%;white-space:nowrap;translate:-50% 0;max-width:none}
 .scrubber .barBadge,.scrubber .barInput {white-space:nowrap;border-radius:7px;background:#ffffff0e;
@@ -85,19 +81,15 @@ button.checkBox {width:21px;border-radius:6px}
 .checkBox[aria-checked=true] path {stroke-dashoffset:0}
 button:is(.switch,.checkBox)[aria-checked=true] {background:#19baa5;box-shadow:0 0 12px #19baa54a}
 button:is(.switch,.checkBox):focus-visible {outline:2px solid var(--mint);outline-offset:3px}
-@media(prefers-reduced-motion:no-preference) {
-  .switch:before {transition:transform 220ms cubic-bezier(.34,1.56,.64,1)}
-  .checkBox path {transition:stroke-dashoffset .2s}
-}
+.switch:before {transition:transform var(--move-time,220ms) cubic-bezier(.34,1.56,.64,1)}
+.checkBox path {transition:stroke-dashoffset .2s}
 
 .jobPanel li small {margin:0;font-size:11px;white-space:nowrap}
 .jobPanel .filename {min-width:0;display:block}
-.filename i {display:inline-block;font-style:normal;transition:transform .38s ease-out}
-@media(prefers-reduced-motion:no-preference) {
-  .filename.overflow {mask-image:linear-gradient(90deg,transparent,black 4%,black 96%,transparent)}
-  .filename.overflow i {transform:translateX(var(--travel));transition:transform var(--duration) linear .2s}
-  .preflight {animation:surfaceIn var(--menu-in) both;transform-origin:top}
-}
+.filename i {display:inline-block;font-style:normal;transition:transform var(--move-time,.38s) ease-out}
+.filename.overflow {mask-image:linear-gradient(90deg,transparent,black 4%,black 96%,transparent)}
+.filename.overflow i {transform:translateX(var(--marquee,var(--travel)));transition:transform var(--move-time,var(--duration)) linear var(--move-time,.2s)}
+.preflight {animation:var(--surface-in,surfaceIn) var(--menu-in) both;transform-origin:top}
 .preflight {padding:10px 12px;background:#0c1627a8;border:1px solid #76efd222;color:var(--mint);
   font-size:13px;line-height:1.65;border-radius:10px}
 .preflight .warning {color:#ffd28e}
@@ -106,3 +98,28 @@ button:is(.switch,.checkBox):focus-visible {outline:2px solid var(--mint);outlin
 .jobPanel .advanced input {display:block;width:100%;border:0;background:#0c1627;padding:9px;border-radius:6px;
   margin:5px 0;color:inherit}
 .row.submit {justify-content:flex-end}
+
+@keyframes fadeIn {from {opacity:0} to {opacity:1}}
+@keyframes pulse {50% {opacity:.55}}
+.advanced summary {list-style:none}
+.advanced summary::-webkit-details-marker {display:none}
+.advanced summary::before {content:'▶';display:inline-block;font-size:10px;margin-right:8px;
+  transition:transform var(--move-time,220ms) var(--ease-in)}
+.advanced summary[aria-expanded=true]::before {transform:rotate(90deg)}
+.advancedFields {display:grid;grid-template-rows:0fr;opacity:0;
+  transition:grid-template-rows var(--move-time,240ms) var(--ease-in),opacity 150ms}
+.advancedFields>div {overflow:hidden;min-height:0}
+.advancedFields:not([inert]) {grid-template-rows:1fr;opacity:1}
+.advanced label {font-size:13px;color:#c2cee1}
+:root[data-motion=minimal] {
+  --surface-in:fadeIn;--surface-out:fadeOut;--menu-in:150ms ease;--menu-out:150ms ease;
+  --fade-time:150ms;--move-time:0s;--marquee:0px;--spin:pulse;--shimmer:pulse;
+  --press:1;--hover-scale:1;--grip-scale:1;--thumb-scale:1;
+}
+@media (prefers-reduced-motion:reduce) {
+  :root[data-motion=auto] {
+  --surface-in:fadeIn;--surface-out:fadeOut;--menu-in:150ms ease;--menu-out:150ms ease;
+  --fade-time:150ms;--move-time:0s;--marquee:0px;--spin:pulse;--shimmer:pulse;
+  --press:1;--hover-scale:1;--grip-scale:1;--thumb-scale:1;
+  }
+}

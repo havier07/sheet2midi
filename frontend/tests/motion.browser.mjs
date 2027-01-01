@@ -35,7 +35,7 @@ try {
   assert.equal(await speed.inputValue(),'0.9')
   await page.locator('.choices').waitFor({state:'detached'})
   await page.locator('.tune').click()
-  const count=page.locator('.settings select').first()
+  const count=page.locator('.settings').getByLabel('Đếm vào',{exact:true})
   await count.click()
   await page.locator('.choices[data-exit=false]').waitFor()
   await page.keyboard.press('Escape')
@@ -70,12 +70,33 @@ try {
   }
   console.log('Real enter + exit animations',motions.length)
   await page.emulateMedia({reducedMotion:'reduce'})
-  await speed.click()
-  assert.equal(await page.locator('.choices>.surface').evaluate(el=>getComputedStyle(el).animationName),'none')
-  await page.locator('.brand').first().click()
-  await page.locator('.choices').waitFor({state:'detached'})
+  const mode=page.getByLabel('Hiệu ứng chuyển động')
+  for(const [value,reduce,animation] of [
+    ['full',true,'surfaceIn'],['auto',true,'fadeIn'],['auto',false,'surfaceIn'],['minimal',false,'fadeIn']
+  ]) {
+    await page.emulateMedia({reducedMotion:reduce?'reduce':'no-preference'})
+    if(value!=='full') {
+      await page.locator('.tune').click()
+      await mode.selectOption(value)
+      await page.locator('.brand').first().click()
+      await page.locator('.settings').waitFor({state:'detached'})
+    }
+    assert.equal(await page.locator('html').getAttribute('data-motion'),value)
+    await speed.click()
+    await page.waitForFunction(name=>{
+      const el=document.querySelector('.choices>.surface')
+      if(!el) return false
+      const style=getComputedStyle(el)
+      return style.animationName===name && +style.opacity>.05 && +style.opacity<.95 &&
+        (name==='fadeIn'?style.transform==='none' && style.animationDuration==='0.15s':style.transform!=='none')
+    },animation)
+    await page.keyboard.press('Escape')
+    await page.locator('.choices').waitFor({state:'detached'})
+  }
+  await page.reload()
+  assert.equal(await page.locator('html').getAttribute('data-motion'),'minimal')
   assert.deepEqual(errors,[])
-  console.log('Motion, keyboard, outside click, disabled motion passed')
+  console.log('All motion modes, OS override, persistence and real opacity passed')
 } finally {
   await browser.close()
   await server.close()

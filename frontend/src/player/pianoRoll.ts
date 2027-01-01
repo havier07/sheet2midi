@@ -7,7 +7,7 @@ export interface RollView {
   width:number; height:number; dpr:number; zoomX:number; zoomY:number; pan:number
   hidden:number[]; transpose:number
 }
-export interface RollFrame { ms:number; left:number }
+export interface RollFrame { ms:number; left:number; held?:boolean }
 export type RollData = ReturnType<typeof rollData>
 export type RollMessage = {canvas:OffscreenCanvas; data:RollData} | {view:RollView} | RollFrame
 
@@ -134,7 +134,7 @@ function background(ctx:Context,data:RollData,v:RollView) {
   return image
 }
 
-export function render(ctx:Context,data:RollData,v:RollView,{ms,left}:RollFrame) {
+export function render(ctx:Context,data:RollData,v:RollView,{ms,left,held}:RollFrame) {
   const {width:w,height:h,dpr,hidden,transpose}=v
   if(w<=keyboard || h<=ruler) return
   const {span,scale,row,y}=geometry(data,v)
@@ -151,6 +151,7 @@ export function render(ctx:Context,data:RollData,v:RollView,{ms,left}:RollFrame)
   ctx.fillStyle='#363b45'
   for(let i=upper(data.beats,left,at);i<data.beats.length && data.beats[i].ms<right;i++)
     ctx.fillRect(Math.round(x(data.beats[i].ms)),ruler,1,h)
+  const active:number[]=[]
   const batches=new Map<string,number[]>()
   const rect=(color:string,a:number,b:number,width:number,height:number)=>{
     let batch=batches.get(color)
@@ -166,12 +167,10 @@ export function render(ctx:Context,data:RollData,v:RollView,{ms,left}:RollFrame)
       if(hidden.includes(n.channel)) return
       const a=Math.max(keyboard,Math.round(x(n.start_ms)))
       const length=Math.max(2,Math.round(x(n.end_ms))-a-1)
-      rect(n.color,a,start,length,height)
       if(n.start_ms<=ms && ms<n.end_ms) {
         rect(n.color,0,start,black.has(p%12)?28:keyboard-1,height+1)
-        rect('#ffffff66',a,start,length,height)
-        rect('#fff',a,start,length,1)
-      }
+        active.push(a,start,length,height)
+      } else rect(n.color,a,start,length,height)
     })
   }
   for(const [color,batch] of batches) {
@@ -188,12 +187,22 @@ export function render(ctx:Context,data:RollData,v:RollView,{ms,left}:RollFrame)
     ctx.fillText(bar.number,Math.max(pos,keyboard)+6,11)
     nextLabel=Math.max(pos,keyboard)+40
   }
+  ctx.fillStyle='#7efce0'
+  ctx.strokeStyle='#c0fff2'
+  ctx.lineWidth=1
+  for(let i=0;i<active.length;i+=4) {
+    const x=active[i],top=active[i+1],width=active[i+2],height=active[i+3]
+    ctx.fillRect(x,top,width,height)
+    if(height>=9 && width>2) ctx.strokeRect(x+.5,top+.5,width-1,height-1)
+  }
   if(ms<left || ms>right) return
   const pos=Math.round(clamp(x(ms),keyboard,w-2)*dpr)/dpr
   ctx.fillStyle='#91ffe0'
   ctx.fillRect(pos,0,Math.round(2*dpr)/dpr,h)
   ctx.beginPath()
-  ctx.moveTo(pos-4,0); ctx.lineTo(pos+6,0); ctx.lineTo(pos+1,7); ctx.fill()
+  const radius=held?8:5
+  if(held) ctx.fillStyle='#effffb'
+  ctx.moveTo(pos+1-radius,0); ctx.lineTo(pos+1+radius,0); ctx.lineTo(pos+1,held?12:7); ctx.fill()
 }
 
 // Audio advances in blocks. Predict one display frame, then correct the phase

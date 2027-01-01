@@ -54,3 +54,24 @@ test('Soft clipping is bounded, symmetric, monotonic and linear for small sample
     assert.ok(Math.abs(curve[i]+curve.at(-i-1))<1e-6)
   }
 })
+
+test('Large PDFs read exactly two slices and distinguish root counts from children and outlines',async t=>{
+  const data=new Uint8Array(10*1024*1024)
+  const large=pdf('<< /Type /Pages /Count 3 /Parent 2 0 R >>\n'+
+    '<< /Type /Outlines /Count 400 >>\n'+' '.repeat(data.length)+
+    '<< /Count 37 /Kids [1 0 R] /Type/Pages >>\n'+' '.repeat(200*1024))
+  t.mock.method(large,'arrayBuffer',()=>assert.fail('read whole file'))
+  const slice=t.mock.method(large,'slice')
+  const probe=f=>importPreflight([f],undefined,'1-5',signal)
+  const start=performance.now()
+  const r=await probe(large)
+  console.log('10 MiB PDF scan ms',performance.now()-start)
+  assert.equal(r.pages,37)
+  assert.equal(r.selected,5)
+  assert.deepEqual(slice.mock.calls.map(c=>c.arguments),[[0,65536],[-262144]])
+  const unknown=await probe(new File(['%PDF-1.7\n<< /Type/Pages /Parent 3 0 R /Count 1 >>',data,'/Type/Page /Encrypt 1 0 R'],'a.pdf'))
+  assert.equal(unknown.pages,null)
+  assert.equal(unknown.selected,5)
+  assert.match(unknown.blockingErrors[0],/mật khẩu/)
+  assert.equal((await probe(new File(['%PDF-1.7\n<< /Type/Pages /Count 56 >>',data],'a.pdf'))).pages,56)
+})

@@ -4,8 +4,8 @@
 > **Lịch sử đã hoàn tất:** [Kế hoạch S0–S5B](docs/history/plan_archive_s0_s5b.md) · [Nhật ký S0–S5B](docs/history/status_archive_s0_s5b.md) · [OPT-1..OPT-3](docs/history/status_archive_opt1_opt3.md)
 
 ## Track 0 — Polish & Bugfix trước khi chuyển kiến trúc (`v4.6`)
-- [ ] **UI-1 (Studio Core & Pre-flight):** Gỡ 3-Strike Piano Roll (`>= 58–60 FPS`, hết nhảy đầu phát & rung playhead), Pan khung nốt, Toggle trượt mượt, Motion `@keyframes` thật cho mọi popover/modal, `ToggleSwitch`, Web Audio DSP 400% + Limiter/Bass/Reverb/Smart Beat, phím tắt YouTube (`0–9`, `±5s`), Pre-flight Import + `page_range` + Hover Marquee.
-- [ ] **UI-2 (HITL Studio Pro):** Gộp Ribbon Editor (nút nốt nhạc SVG, `♯/♭/♮`, `.`, Undo/Redo, nhảy thẳng tới ô cảnh báo OMR), Audible Preview, đồng bộ cuộn hai bên, Spotlight Ảnh nguồn + Resizable Split Pane.
+- [x] **UI-1 (Studio Core & Pre-flight):** Gỡ 3-Strike Piano Roll (`>= 58–60 FPS`, hết nhảy đầu phát & rung playhead), Pan khung nốt, Toggle trượt mượt, Motion `@keyframes` thật cho mọi popover/modal, `ToggleSwitch`, Web Audio DSP 400% + Limiter/Bass/Reverb/Smart Beat, phím tắt YouTube (`0–9`, `±5s`), Pre-flight Import + `page_range` + Hover Marquee.
+- [x] **UI-2 (HITL Studio Pro):** Gộp Ribbon Editor (nút nốt nhạc SVG, `♯/♭/♮` và `.` khóa theo khả năng API, Undo/Redo, nhảy thẳng tới ô cảnh báo OMR), Audible Preview, đồng bộ cuộn hai bên, Spotlight Ảnh nguồn + Resizable Split Pane.
 - [ ] **OPT-5.1 (Vá 5 lỗi thật trên *Waiting For Love*):** 12/12 mũi tên arpeggio trên SVG, gộp 1 hàng gạch đứt `(cresc.)` M75, hết đè pedal M100/M102 & ranh giới ô, M176 đủ 8 tie / 0 slur thừa, khôi phục nốt `D3` phách 4.5 M174.
 
 ## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)

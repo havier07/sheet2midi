@@ -90,12 +90,12 @@ header {height:58px;border-bottom:1px solid #44474d;gap:18px;position:relative;z
 .engraving .text-warning tspan {text-decoration:underline dashed #156ee2;text-underline-offset:.18em}
 .skeleton {background:linear-gradient(105deg,transparent 35%,#fff 48%,transparent 61%) 0 0/230% 100%,
   repeating-linear-gradient(#0001 0 2px,transparent 2px 13px,#0001 13px 15px,transparent 15px 26px,#0001 26px 28px,transparent 28px 39px,#0001 39px 41px,transparent 41px 52px,#0001 52px 54px,transparent 54px 154px);
-  width:90%;margin:0 auto;animation:shimmer 1.6s linear infinite}
+  width:90%;margin:0 auto;animation:var(--shimmer,shimmer) 1.6s linear infinite}
 @keyframes shimmer {to{opacity:.55}}
 .status {position:fixed;z-index:3;left:50%;top:85px;transform:translateX(-50%)}
 .status>.surface,.status:not(:has(.surface)) {background:#252830;
   padding:12px 20px;border:1px solid #ffffff22;border-radius:12px;box-shadow:0 6px 26px #0003}
-.spin {animation:spin 1s linear infinite}
+.spin {animation:var(--spin,spin) 1s linear infinite}
 @keyframes spin {to{transform:rotate(360deg)}}
 
 footer {min-height:76px;gap:clamp(14px,2.4vw,55px);border-top:1px solid #44474d;box-shadow:0 -3px 12px #0001}
@@ -118,10 +118,10 @@ input[type=range]::-webkit-slider-runnable-track {height:5px;border-radius:8px;b
 input[type=range]::-moz-range-track {height:5px;border-radius:8px;background:var(--rail)}
 input[type=range]::-webkit-slider-thumb {appearance:none;background:#eafffa;border:3px solid var(--mint);
   width:15px;height:15px;border-radius:50%;margin-top:-5px;box-shadow:var(--halo);
-  transform:scale(var(--scale));transition:transform .14s}
+  transform:scale(var(--thumb-scale,var(--scale)));transition:transform .14s}
 input[type=range]::-moz-range-thumb {background:#eafffa;border:3px solid var(--mint);
   width:9px;height:9px;border-radius:50%;box-shadow:var(--halo);
-  transform:scale(var(--scale));transition:transform .14s}
+  transform:scale(var(--thumb-scale,var(--scale)));transition:transform .14s}
 .tools {font-size:13px}
 .tools button[aria-pressed=true] {color:var(--mint)}
 .speed {position:relative}
@@ -216,7 +216,6 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
   footer {min-height:56px}
   .play,.play:hover:not(:disabled) {height:40px;width:40px}
 }
-@media(prefers-reduced-motion:reduce) {.skeleton,.spin {animation:none}}
 
 .roll {position:relative;z-index:0;display:flex;flex-direction:column;flex:none;max-height:65dvh;background:#20232a;border-top:1px solid #444851;user-select:none}
 .grip {flex:none;height:10px;cursor:ns-resize;display:grid;place-items:center;touch-action:none}
@@ -348,20 +347,13 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .jobTrack div {background:linear-gradient(90deg,#39bcae,var(--mint))}
 .fileZone {border-radius:12px}
 .grip:after {background:#8294af}
-.grip:active:after,.grip:hover:after {transform:scaleX(1.4);background:var(--mint)}
+.grip:active:after,.grip:hover:after {transform:scaleX(var(--grip-scale,1.4));background:var(--mint)}
 .play {box-shadow:0 2px 16px #76efd226}
 @keyframes appear {from {opacity:0}}
-@media(prefers-reduced-motion:no-preference) {
-  .jobTiming,.diagnostic,.engraving {animation:appear .18s ease-out}
-  .grip:after,button {transition:transform .15s ease-out}
-  button:active:not(:disabled) {transform:scale(.96)}
-  .play:hover:not(:active) {transform:scale(1.05)}
-}
-@media(prefers-reduced-motion:reduce) {
-  button,a,select,.jobTrack div {transition:none}
-  input[type=range]::-webkit-slider-thumb {transition:none}
-  input[type=range]::-moz-range-thumb {transition:none}
-}
+.jobTiming,.diagnostic,.engraving {animation:appear var(--fade-time,180ms) ease-out}
+.grip:after,button {transition:transform var(--move-time,150ms) ease-out,background-color 150ms,color 150ms,box-shadow 150ms}
+button:active:not(:disabled) {transform:scale(var(--press,.96))}
+.play:hover:not(:active) {transform:scale(var(--hover-scale,1.05))}
 .diagnostic {font-size:13px;margin:12px 0;line-height:1.6}
 .diagnostic summary {cursor:pointer;padding:10px 0}
 .diagnostic button {color:var(--mint);background:#79ecd10e}

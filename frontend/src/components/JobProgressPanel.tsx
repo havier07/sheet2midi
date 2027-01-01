@@ -100,7 +100,9 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
   const [probe,setProbe]=useState<{files:File[];range:string;result:Preflight}>()
   const [hit,setHit]=useState(false)
   const result=probe?.files===files && probe.range===range ? probe.result : undefined
-  const showRange=probe?.files===files && probe.result.pdf
+  const [advanced,expand]=useState(false)
+  const showRange=files.length===1 && (files[0].type==='application/pdf' || /\.pdf$/i.test(files[0].name)
+    || (probe?.files===files && probe.result.pdf))
   useEffect(()=>{
     const controller=new AbortController()
     fetch(apiBase+'/api/health',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(950)])})
@@ -269,12 +271,15 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
     </>}
     {diagnostic && <Diagnostic detail={diagnostic}/>}
     {error && <p role="alert">{error}</p>}
-    {!busy && <details className="advanced">
-      <summary>Tùy chọn nâng cao</summary>
+    {!busy && <details className="advanced" open>
+      <summary aria-expanded={advanced} onClick={e=>{e.preventDefault();expand(!advanced)}}>Tùy chọn nâng cao</summary>
+      <div className="advancedFields" inert={!advanced}><div>
       <input type="password" placeholder="Khóa API (nếu có)" aria-label="Khóa API"
         disabled={busy} value={key} onChange={e=>setKey(e.target.value)}/>
-      {showRange && <input aria-label="Khoảng trang PDF" placeholder="Khoảng trang PDF · 1,3-6"
-        maxLength={1024} value={range} onChange={e=>setRange(e.target.value)}/>}
+      {showRange && <label>Khoảng trang (VD: 1-5)
+        <input aria-label="Khoảng trang PDF" placeholder="1-5" maxLength={1024}
+          value={range} onChange={e=>setRange(e.target.value)}/></label>}
+      </div></div>
     </details>}
     <div className="row submit">
       {busy?<button disabled={!job} onClick={()=>void new Sheet2MidiClient(apiBase,key).cancelJob(job)

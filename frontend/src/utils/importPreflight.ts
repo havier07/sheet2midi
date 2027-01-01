@@ -19,6 +19,26 @@ export function pdfCount(text:string) {
   return pages || null
 }
 
+// Only an unparented /Pages dictionary gives the whole document's count.
+// Page leaves, outlines and nested /Pages nodes are common in the trailer slice.
+function slicedCount(text:string) {
+  if(/\/Prev\b/.test(text)) return null
+  let total:number|null=null
+  for(const match of text.matchAll(/\/Type\s*\/Pages\b/g)) {
+    const pos=match.index
+    const start=text.lastIndexOf('<<',pos)
+    const end=text.indexOf('>>',pos)
+    if(start<0 || end<0 || end-start>65536) continue
+    const dict=text.slice(start+2,end)
+    if(/\/Parent\b|<<|>>|endobj|\x00/.test(dict)) continue
+    const count=/\/Count\s+([1-9]\d{0,6})\b(?!\s+\d+\s+R\b)/.exec(dict)
+    if(!count) continue
+    if(total!==null && total!==+count[1]) return null
+    total=+count[1]
+  }
+  return total
+}
+
 export function selection(range:string,total:number|null,max:number) {
   if(!range.trim()) return total
   if(range.length>1024) throw Error('Khoảng trang quá dài.')
@@ -104,10 +124,10 @@ export async function importPreflight(files:File[],config:ImportConfig|undefined
     // Bound the synchronous scan. For large PDFs inspect both ends, never
     // extrapolate the page count from a partial document.
     const full=file.size<=4*1024*1024
-    const text=full?decode(await file.arrayBuffer()):decode(heads[0])+decode(await file.slice(-131072).arrayBuffer())
+    const text=full?decode(await file.arrayBuffer()):decode(heads[0])+'\x00'+decode(await file.slice(-256*1024).arrayBuffer())
     signal.throwIfAborted()
     if(/\/Encrypt\b/.test(text)) errors.push('PDF có mật khẩu. Hãy mở khóa trước khi tải lên.')
-    result.pages=full?pdfCount(text):null
+    result.pages=full?pdfCount(text):slicedCount(text)
     if(result.pages===null) warnings.push('Chưa xác định được số trang PDF.')
     try {
       result.selected=selection(range,result.pages,max)

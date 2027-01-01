@@ -1,3 +1,4 @@
+import { setMotion, type MotionMode } from '../motion'
 import { ToggleSwitch } from './ToggleSwitch'
 import type { Preset } from '../audio/processing'
 import { AnimatedPopover } from './Motion'
@@ -12,6 +13,7 @@ export default function Settings({engine,clock,close,motion}: {
   engine: SpessaEngine; clock: AudioClockMaster; close: () => void
 }) {
   const {mix,score} = engine
+  const [mode,choose]=useState(document.documentElement.dataset.motion)
   const [offset,setOffset] = useState(clock.offsetMs)
   function toggle(key:'muted'|'solo', channel:number) {
     const channels = new Set(mix[key])
@@ -21,6 +23,17 @@ export default function Settings({engine,clock,close,motion}: {
   }
   return <AnimatedPopover {...motion} className="settings popup" role="dialog" aria-label="Tùy chỉnh">
     <div className="row"><h2>Tùy chỉnh</h2><button title="Đóng" onClick={close}><X/></button></div>
+    <div className="row">Hiệu ứng chuyển động
+      <SelectDropdown aria-label="Hiệu ứng chuyển động" value={mode} onChange={e=>{
+        const next=e.target.value as MotionMode
+        setMotion(next)
+        choose(next)
+      }}>
+        <option value="full">Đầy đủ</option>
+        <option value="auto">Tự động</option>
+        <option value="minimal">Tối giản</option>
+      </SelectDropdown>
+    </div>
     <div className="row">Chuyển tông
       <div className="counter">
         <button title="Giảm bán cung" disabled={mix.transpose<=-12} onClick={()=>engine.configure({transpose:mix.transpose-1})}><Minus/></button>

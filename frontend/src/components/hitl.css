@@ -1,34 +1,66 @@
-.hitl,.sourcePane {display:flex; flex:1; flex-direction:column; min-height:0; min-width:0}
+.hitl,.sourcePane {display:flex;flex:1;flex-direction:column;min-height:0;min-width:0}
 .hitl:focus {outline:none}
-.editPanes {display:flex; flex:1; min-height:0; gap:1px; background:#263247}
-.editPanes>.viewport {min-width:0}
-.sourcePane {background:#1b2538; border-right:1px solid var(--line)}
-.sourcePane>div:first-child {font-size:12px; color:var(--muted); padding:6px 16px}
-.sourceScroll {overflow:auto; flex:1; min-height:0; scrollbar-width:thin}
-.sourceScroll img {display:block; width:100%}
-.sourceBox {position:absolute; border:2px solid #e52b36; background:#e52b360b; pointer-events:none}
-.editBar {display:flex; align-items:center; flex-wrap:wrap; padding:5px 12px; gap:4px;
-  background:var(--chrome); border-bottom:1px solid var(--line); font-size:13px}
-.editBar strong,.editBar b {font-size:13px; font-weight:600}
-.editBar b {min-width:42px; color:var(--mint); text-align:center}
-.editBar span,.editBar small {margin-left:10px; color:var(--muted)}
-.editBar small {margin-left:auto; color:var(--mint); padding:0 10px; font-size:12px}
-.editBar input {color:inherit; border-radius:6px; border:1px solid var(--line); background:#263247;
-  padding:6px 10px; font:inherit; min-width:110px; flex:1; max-width:320px}
-.durations {display:flex; gap:1px; background:#1c273b; border-radius:8px}
-.editBar .issue {color:#ffca75}
-.hitl [role=alert] {background:#502d39; padding:5px 12px}
+.editPanes {display:flex;flex:1;min-height:0;background:#263247}
+.editPanes>.viewport {min-width:0;overflow-anchor:none}
+.sourcePane {position:relative;background:#1b2538;flex:0 0 var(--split)}
+.sourceTools {position:absolute;left:50%;transform:translateX(-50%);top:9px;z-index:1;
+  border:1px solid #ffffff26;box-shadow:0 3px 16px #06122840;border-radius:12px;
+  background:#101b2fed;display:flex;align-items:center;font-size:12px;gap:3px;
+  padding:4px 10px;width:max-content;max-width:98%;overflow:auto;scrollbar-width:thin}
+.sourceTools span {color:var(--muted);padding:0 9px 0 3px;border-right:1px solid var(--line)}
+.sourceTools button:not(.switch) {padding:0 5px;min-width:26px;min-height:27px;flex:none}
+.sourceTools svg.lucide,.editBar svg.lucide {width:16px;height:16px}
+.sourceScroll {overflow:auto;flex:1;min-height:0;scrollbar-width:thin;touch-action:none;
+  cursor:grab;user-select:none;overscroll-behavior:contain;overflow-anchor:none}
+.sourceScroll:active {cursor:grabbing}
+.sourcePage {position:relative;overflow:hidden;margin:auto}
+.sourceScroll img {display:block;width:100%;pointer-events:none}
+.sourceBox {position:absolute;border:2px solid #109e8b;border-radius:5px;pointer-events:none;
+  box-shadow:0 0 0 100vmax #08182e47,0 0 10px #089e8a44;background:#2ae6b409}
+.sourceBox[data-estimate=true] {border-color:#d39a40}
+.splitter {width:10px;background:#152036;display:grid;place-items:center;touch-action:none;cursor:col-resize}
+.splitter:after {content:'';width:3px;height:48px;background:#8494ac;border-radius:4px}
+.splitter:is(:hover,:active,:focus-visible):after {background:var(--mint)}
+.editBar {position:relative;display:flex;align-items:center;flex-wrap:wrap;gap:5px 0;
+  padding:7px 6px;background:var(--chrome);border-bottom:1px solid var(--line);font-size:12px}
+.editGroup,.durations,.accidentals,.issues {display:flex;align-items:center;gap:1px}
+.editGroup {padding:0 7px;white-space:nowrap;min-height:34px}
+.editGroup+.editGroup {border-left:1px solid var(--line)}
+.editGroup button {min-height:30px;min-width:26px;padding:0 6px;gap:4px}
+.editGroup b {min-width:40px;color:var(--mint);text-align:center}
+.editGroup strong {font-weight:600}
+.issues {color:#ffd08a;background:#e8a12617;padding:0 4px 0 9px;gap:4px;border-radius:16px}
+.issues button {font-size:11px;padding:0 3px}
+.issues button:first-of-type {margin-left:4px}
+.durations,.accidentals {background:#ffffff09;border-radius:8px}
+.durations button {position:relative;padding:0 5px 0 2px;min-width:30px;height:35px}
+.durations small {position:absolute;top:1px;right:3px;font-size:9px;opacity:.8}
+.accidentals button,.editGroup .dot {font-size:22px;padding:0;min-width:23px}
+.editBar .history {margin-left:auto}
+.history small {color:var(--mint);background:#76efd211;border-radius:16px;padding:5px 10px;
+  font-size:11px;text-align:center;min-width:90px;transition:color 150ms,background-color 150ms}
+.history small[data-saving=true] {color:#ffd08a;background:#e8a12617}
+.editBar .lyricMenu {top:calc(100% + 5px);right:10px;width:370px;transform-origin:top right}
+.lyricMenu>.surface {display:flex;align-items:center;gap:6px}
+.lyricMenu input {color:inherit;border-radius:6px;border:1px solid var(--line);background:#263247;
+  padding:7px 10px;font:inherit;min-width:0;flex:1}
+.hitl [role=alert] {display:flex;align-items:center;gap:10px;background:#502d39;padding:3px 12px}
 .hitl .engraving :is(g.rest,g.mRest,g.syl,g.measure) {cursor:pointer}
-.hitl .engraving .edit-selected {outline:2px solid #008976; outline-offset:3px; border-radius:3px}
+.hitl .engraving .edit-selected {outline:2px solid #008976;outline-offset:3px;border-radius:3px;
+  filter:drop-shadow(0 0 3px #09ac9066)}
+.hitl .engraving g.edit-selected .notehead {color:#008976!important;fill:#008976!important;
+  filter:drop-shadow(0 0 30px #00d4ad)}
 @media(max-width:1060px) {.editScore span {display:none}}
 @media(max-width:760px) {
   .editPanes {flex-direction:column}
-  .editBar {font-size:12px; gap:2px; padding:3px 6px}
-  .editBar button,.editBar select {min-width:26px; min-height:28px; padding:0 5px}
-  .editBar small {padding:0 2px}
-  .sourcePane {flex:.72}
-  .sourcePane>div:first-child {padding:3px 8px}
-  .editBar span {margin-left:3px}
+  .splitter {width:auto;height:10px;cursor:row-resize}
+  .splitter:after {width:48px;height:3px}
+  .editBar {gap:2px;padding:4px;font-size:11px}
+  .editGroup {padding:0 2px;min-height:28px}
+  .editBar button,.editBar select {min-width:24px;min-height:28px;padding:0 4px}
+  .editBar .history {margin-left:0}
+  .durations button {min-width:30px}
+  .sourceTools {top:3px}
 }
 @media(max-width:520px) {
   .studio:has(.editScore) .openGp {display:none}

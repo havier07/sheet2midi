@@ -165,3 +165,22 @@ test('Playhead edges align to physical pixels and reuse the static layer at Wind
     assert.equal(images.at(-1),images.at(-2))
   }
 })
+
+test('Active keys use a single solid fill, with borders only for tall notes',t=>{
+  const original=globalThis.OffscreenCanvas
+  t.after(()=>{if(original) globalThis.OffscreenCanvas=original;else delete globalThis.OffscreenCanvas})
+  const fills=[],borders=[]
+  const ctx={canvas:{},resetTransform(){},setTransform(){},fillText(){},beginPath(){},moveTo(){},lineTo(){},fill(){},
+    fillRect(x,y,w,h){if(x===48 && y>=21) fills.push([this.fillStyle,h])},
+    strokeRect(...args){borders.push(args)},drawImage(){}}
+  globalThis.OffscreenCanvas=class {getContext(){return {...ctx,fillRect(){}}}}
+  const data={rows:[{pitch:60,...lane([{start_ms:0,end_ms:3000,color:'#008976',channel:0}])}],
+    bars:[],beats:[],duration:12000,low:45,high:75}
+  const view={dpr:1,width:1200,height:196,pan:0,zoomX:1,zoomY:1,hidden:[],transpose:0}
+  render(ctx,data,view,{ms:100,left:0})
+  assert.deepEqual(fills,[['#7efce0',4]])
+  assert.equal(borders.length,0)
+  render(ctx,data,{...view,zoomY:2},{ms:100,left:0})
+  assert.deepEqual(fills.at(-1),['#7efce0',9])
+  assert.equal(borders.length,1)
+})

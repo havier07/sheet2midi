@@ -340,6 +340,7 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
       {loaded && !!score.meta.editor?.length && <button title="Sửa bản nhạc" className="editScore"
         aria-pressed={editing} disabled={saving || loading} onClick={()=>{
           if(!editing) engine.pause()
+          else engine.stopPreview()
           setEditing(!editing)
         }}><Pencil/><span>Sửa</span></button>}
       <div className="zoom">
@@ -391,9 +392,9 @@ function Studio({score:initial,select,openGp,openJob,loaded}:LibraryProps & {sco
       </div>
     </header>}
     {editing && loaded ? <HitlSplitEditor score={score} apiKey={loaded.key} saving={setSaving}
-      listen={(id,delta)=>engine.previewNote(id,delta)}
-      replace={async(next,id)=>{
-        try {await engine.replaceScore(next,id)}
+      listen={value=>void engine.preview(value).catch(e=>setError('Không thể nghe thử · '+String(e)))}
+      replace={async next=>{
+        try {await engine.replaceScore(next)}
         finally {setScore(next)}
       }}>
       {(view,selection,edit)=><CleanSheetView score={view} title={title} composer={composer} clock={clock} zoom={zoom}

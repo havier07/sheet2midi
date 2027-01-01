@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { minimalMotion } from '../motion'
 import { MoveHorizontal, MoveVertical, Minus, Plus, Piano } from 'lucide-react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import type { SpessaEngine } from '../player/SpessaEngine'
@@ -42,6 +43,8 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     let detached=false, revision=-1, animation=0
     let returning:{left:number;start:number}|undefined
     const pill=followButton.current!
+    let releaseX=0
+    let headX=-Infinity,held=false,wasPlayingBeforeHold=false,blocked=false
     let previous=0, resumed=false
     const paint=()=>{
       if(busy) {pending=true;return}
@@ -64,7 +67,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
             nav.scrollLeft=button.offsetLeft-8
         }
       }
-      const {leftAt,span}=geometry(data,view)
+      const {leftAt,span,scale}=geometry(data,view)
       const target=leftAt(ms)
       if(returning) {
         const progress=clamp((now-returning.start)/280,0,1)
@@ -73,11 +76,13 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       } else if(drag?.seek) left=drag.left
       else if(detached) left=clamp(left,0,Math.max(0,data.duration-span))
       else left=target
+      headX=ms<left || ms>left+span ? -Infinity : clamp(keyboard+(ms-left)*scale,keyboard,view.width-2)+1
+      if(blocked && Math.abs(headX-releaseX)>14) blocked=false
       if (worker) {
         busy=true
-        worker.postMessage({ms,left})
+        worker.postMessage({ms,left,held})
       } else if (ctx) {
-        render(ctx,data,view,{ms,left})
+        render(ctx,data,view,{ms,left,held})
         drawn()
       }
     }
@@ -132,7 +137,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     follow.current=()=>{
       detached=false
       pill.hidden=true
-      if(matchMedia('(prefers-reduced-motion:reduce)').matches) {paint();return}
+      if(minimalMotion()) {paint();return}
       returning={left,start:performance.now()}
       const step=()=>{
         if(!returning) return
@@ -144,19 +149,46 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     }
     function resume(e:Event) { if(e.type==='roll-follow' && detached) follow.current() }
     window.addEventListener('roll-follow',resume)
+    function hold() {
+      if(held || blocked || engine.counting) return
+      held=true
+      returning=undefined
+      wasPlayingBeforeHold=engine.playing
+      if(wasPlayingBeforeHold) engine.pause()
+      paint()
+    }
+    function release() {
+      if(!held) return
+      held=false
+      if(wasPlayingBeforeHold && !engine.playing) engine.resumeHold()
+      wasPlayingBeforeHold=false
+      paint()
+    }
+    function leave() {
+      if(drag) return
+      blocked=false
+      release()
+    }
+    const onHead=(x:number,y:number)=>y>=0 && y<ruler && Math.abs(x-headX)<=14
     function down(e:PointerEvent) {
       if (!e.isPrimary || e.button!==0) return
       const rect=box.getBoundingClientRect()
-      const seek=e.clientY-rect.top<ruler && e.clientX-rect.left>=keyboard
+      const head=onHead(e.clientX-rect.left,e.clientY-rect.top)
+      const seek=head || (e.clientY-rect.top<ruler && e.clientX-rect.left>=keyboard)
+      if(head) hold()
+      else leave()
       box.setPointerCapture(e.pointerId)
       returning=undefined
       drag={x:e.clientX,y:e.clientY,left,pan:view.pan,origin:rect.left,seek,moving:false}
-      if(seek) move(e)
+      if(seek && !head) move(e)
     }
     function move(e:PointerEvent) {
       if(!e.isPrimary) return
       if(!drag) {
-        box.style.cursor=e.offsetY<ruler && e.offsetX>=keyboard?'ew-resize':'grab'
+        const head=onHead(e.offsetX,e.offsetY)
+        if(!head) leave()
+        else if(e.pointerType==='mouse' && !e.buttons) hold()
+        box.style.cursor=head || (e.offsetY<ruler && e.offsetX>=keyboard)?'ew-resize':'grab'
         return
       }
       const {scale,row,span}=geometry(data,view)
@@ -173,14 +205,21 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       if(view.zoomY>1) pan(drag.pan+dy/row)
       else paint()
     }
-    function end() {
+    function end(e:PointerEvent) {
+      if(!drag || !e.isPrimary) return
+      const rect=box.getBoundingClientRect()
+      releaseX=e.clientX-rect.left
+      blocked=held && e.type==='pointerup' && e.clientY>=rect.top && e.clientY<rect.top+ruler
       drag=undefined
+      release()
       box.style.cursor='grab'
       paint()
     }
     box.onpointerdown=down
     box.onpointermove=move
-    box.onlostpointercapture=end
+    box.onpointerleave=leave
+    box.onpointerup=box.onpointercancel=box.onlostpointercapture=end
+    window.addEventListener('blur',leave)
     box.addEventListener('wheel',wheel,{passive:false})
     return ()=>{
       document.removeEventListener('visibilitychange',resync,true)
@@ -190,7 +229,9 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       observer.disconnect()
       window.removeEventListener('resize',monitor)
       worker?.terminate()
-      box.onpointerdown=box.onpointermove=box.onlostpointercapture=null
+      window.removeEventListener('blur',leave)
+      box.onpointerdown=box.onpointermove=box.onpointerleave=null
+      box.onpointerup=box.onpointercancel=box.onlostpointercapture=null
       box.removeEventListener('wheel',wheel)
       box.replaceChildren()
     }

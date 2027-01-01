@@ -1,3 +1,4 @@
+import { minimalMotion } from '../motion'
 import { memo, useEffect, useRef, useState } from 'react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import { clamp, upper, type Score } from '../player/score'
@@ -91,6 +92,9 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
   const pending = useRef(new Set<number>())
   const windowPage = useRef(1)
   const revision = useRef(0)
+  const seekingPage=useRef(false)
+  const selected=useRef(selection)
+  selected.current=selection
   const followed = useRef('')
 
   // Export pristine Verovio output, before the playback highlights touch the DOM.
@@ -113,9 +117,11 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
         measures.forEach((m,i) => m.querySelectorAll('note,syl,rest,mRest').forEach(el => {
           map.set(el.getAttribute('xml:id')!,data.pages[i] || 1)
         }))
-        const destination = clock.time > 0 && clock.focus && map.get(clock.focus)
+        const focus=selected.current || (clock.time>0 && clock.focus)
+        const destination=focus && map.get(focus)
+        seekingPage.current=!!selected.current && !!destination
         const current = destination || Math.min(windowPage.current,data.count)
-        target.current = destination ? clock.focus : undefined
+        target.current = !selected.current && destination ? clock.focus : undefined
         windowPage.current = current
         pending.current.clear()
         setCenter(current)
@@ -142,7 +148,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
       timer = window.setTimeout(paginate,180)
     })
     resize.observe(view)
-    view.scrollTop = 0
+    if(!selected.current) view.scrollTop = 0
     report('Đang nạp Verovio WASM và dàn trang…')
     paginate()
     return () => { resize.disconnect(); clearTimeout(timer); w.onmessage = null; w.onerror = null }
@@ -152,7 +158,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     if (!layout) return
     const view = root.current!
     const observer = new IntersectionObserver(entries => {
-      if (target.current) return
+      if (target.current || seekingPage.current) return
       for (const e of entries) if (e.isIntersecting) {
         const p = Number((e.target as HTMLElement).dataset.page)
         windowPage.current = p
@@ -202,6 +208,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
         el.classList.add('active')
         painted.current.add(id)
       }
+      if(selected.current) return
       const id = target.current ?? (follow ? clock.focus : undefined)
       if (!id || !layout) return
       const page = pages.current.get(id)
@@ -225,7 +232,7 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
       const y = box.top - bounds.top
       if (y < 0 || y + box.height > view.clientHeight - 16) {
         const top = view.scrollTop + y - view.clientHeight * .28
-        view.scrollTo({top, behavior:Math.abs(top-view.scrollTop)>view.clientHeight ? 'instant':'smooth'})
+        view.scrollTo({top, behavior:minimalMotion() || Math.abs(top-view.scrollTop)>view.clientHeight ? 'instant':'smooth'})
       }
     }
     highlight(false)
@@ -236,20 +243,40 @@ export default function CleanSheetView({score, title, composer, zoom, clock, see
     if(!selection || !layout || layout.revision!==revision.current) return
     const page=pages.current.get(selection)
     if(!page) return
-    const key=layout.revision+'/'+selection
+    const key=layout.revision+'/'+selection+'/'+zoom
     if(!svgs.has(page)) {
       if(followed.current===key) return
+      seekingPage.current=true
       windowPage.current=page
       setCenter(page)
       return
     }
-    const el=document.getElementById(selection)
-    if(!el) return
+    const el=root.current!.querySelector('#'+CSS.escape(selection))
+    if(!el) {seekingPage.current=false;return}
     el.classList.add('edit-selected')
-    if(followed.current!==key) el.scrollIntoView({block:'nearest',inline:'nearest'})
+    const view=root.current!
+    const bounds=view.getBoundingClientRect()
+    const box=(el.querySelector('.notehead')??el).getBoundingClientRect()
+    if(followed.current!==key) {
+      seekingPage.current=true
+      windowPage.current=page
+      setCenter(page)
+      view.scrollBy({top:box.top+box.height/2-bounds.top-view.clientHeight/2,
+        left:box.left+box.width/2-bounds.left-view.clientWidth/2,
+        behavior:minimalMotion()?'instant':'smooth'})
+    }
     followed.current=key
-    return ()=>el.classList.remove('edit-selected')
-  },[selection,layout,svgs])
+    const done=()=>{seekingPage.current=false}
+    const fallback=setTimeout(done,1000)
+    view.addEventListener('scrollend',done)
+    view.addEventListener('wheel',done)
+    return ()=>{
+      clearTimeout(fallback)
+      view.removeEventListener('scrollend',done)
+      view.removeEventListener('wheel',done)
+      el.classList.remove('edit-selected')
+    }
+  },[selection,layout,svgs,zoom])
 
   const bpm = Math.round(score.timing.tempos[0].bpm)
   const study = score.id === 'study'
