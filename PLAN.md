@@ -12,7 +12,7 @@
 - [x] **UI-3C · 02/01/2027** — Kéo thêm tệp, ETA theo bước và trang, Piano Roll tự điều chỉnh theo nhịp màn hình, phím đàn nghe thử, toàn màn hình và tốc độ theo thang logarit. [Nghiệm thu](STATUS.md).
 
 ## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)
-- [ ] **M0:** Kiểm toán đồ thị ONNX của HOMR (KV-Cache / INT8) & chốt bảng 64 nhãn `s2m-symnet`.
+- [x] **M0** · [Kiểm toán 28 ONNX, giấy phép và profiling Noir](docs/AI_AUDIT_M0.md) · [64 nhãn s2m-symnet](shared/data/symnet_labels.json) · [Schema manifest](shared/data/manifest.schema.json).
 - [ ] **M1:** Lượng tử hóa INT8 + KV-Cache Decoder, bật DirectML Disk Shader Cache cho SegNet, Adaptive Hardware Scheduler cho máy 8 GB RAM (`Noir.pdf` ấm `< 45s`, 0 hồi quy độ chính xác).
 - [ ] **M2:** Colab Training Forge sinh ~80k mẫu đa font SMuFL (`Bravura`, `Leland`, `Petaluma`, `Maestro`, `Gonville`) + hard negatives.
 - [ ] **M3:** Huấn luyện & lượng tử hóa `s2m-symnet.onnx` (~2–4 MB INT8, `< 40 ms/trang`, Macro-F1 `>= 98.5%`).

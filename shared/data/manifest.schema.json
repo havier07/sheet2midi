@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Sheet2Midi model manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "version",
+    "symnet"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "symnet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "file",
+        "sha256",
+        "labels_sha256",
+        "input",
+        "geometry",
+        "output"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "planned",
+            "ready"
+          ]
+        },
+        "file": {
+          "const": "s2m-symnet.onnx"
+        },
+        "sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "labels_sha256": {
+          "const": "bd702caeb8352c006a117e2ab3cb7071dd414b2fccc747a7a4b5d9544ecd5d87"
+        },
+        "input": {
+          "const": {
+            "name": "image",
+            "shape": [
+              "N",
+              1,
+              64,
+              64
+            ],
+            "dtype": "float32",
+            "resize": "letterbox",
+            "range": [
+              0,
+              1
+            ],
+            "pad": 1
+          }
+        },
+        "geometry": {
+          "enum": [
+            {
+              "name": "geometry",
+              "shape": [
+                "N",
+                2
+              ],
+              "dtype": "float32",
+              "features": [
+                "ln(w/h)",
+                "h/staffspace"
+              ]
+            },
+            null
+          ]
+        },
+        "output": {
+          "const": {
+            "name": "logits",
+            "shape": [
+              "N",
+              64
+            ],
+            "dtype": "float32"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "state": {
+            "const": "ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sha256": {
+            "type": "string"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "sha256": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  }
+}

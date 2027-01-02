@@ -1,0 +1,46 @@
+{
+  "$schema": "../shared/data/manifest.schema.json",
+  "version": 1,
+  "symnet": {
+    "state": "planned",
+    "file": "s2m-symnet.onnx",
+    "sha256": null,
+    "labels_sha256": "bd702caeb8352c006a117e2ab3cb7071dd414b2fccc747a7a4b5d9544ecd5d87",
+    "input": {
+      "name": "image",
+      "shape": [
+        "N",
+        1,
+        64,
+        64
+      ],
+      "dtype": "float32",
+      "resize": "letterbox",
+      "range": [
+        0,
+        1
+      ],
+      "pad": 1
+    },
+    "geometry": {
+      "name": "geometry",
+      "shape": [
+        "N",
+        2
+      ],
+      "dtype": "float32",
+      "features": [
+        "ln(w/h)",
+        "h/staffspace"
+      ]
+    },
+    "output": {
+      "name": "logits",
+      "shape": [
+        "N",
+        64
+      ],
+      "dtype": "float32"
+    }
+  }
+}

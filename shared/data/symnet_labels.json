@@ -1,0 +1,653 @@
+{
+  "version": 1,
+  "fonts": {
+    "Bravura": "SMuFL",
+    "Leland": "SMuFL",
+    "Petaluma": "SMuFL",
+    "Maestro": "Finale Maestro SMuFL only",
+    "Gonville": "require verified SMuFL cmap or explicit adapter"
+  },
+  "labels": [
+    {
+      "id": 0,
+      "code": "background",
+      "category": "negative",
+      "smufl_glyphs": {},
+      "musicxml_mapping": null,
+      "cv_priority": "reject"
+    },
+    {
+      "id": 1,
+      "code": "staff_fragment",
+      "category": "negative",
+      "smufl_glyphs": {},
+      "musicxml_mapping": null,
+      "cv_priority": "reject"
+    },
+    {
+      "id": 2,
+      "code": "note_or_beam",
+      "category": "negative",
+      "smufl_glyphs": {},
+      "musicxml_mapping": null,
+      "cv_priority": "reject"
+    },
+    {
+      "id": 3,
+      "code": "text_fragment",
+      "category": "negative",
+      "smufl_glyphs": {},
+      "musicxml_mapping": null,
+      "cv_priority": "reject"
+    },
+    {
+      "id": 4,
+      "code": "noise_or_blob",
+      "category": "negative",
+      "smufl_glyphs": {},
+      "musicxml_mapping": null,
+      "cv_priority": "reject"
+    },
+    {
+      "id": 5,
+      "code": "pedal_start",
+      "category": "pedal",
+      "smufl_glyphs": {
+        "keyboardPedalPed": "U+E650"
+      },
+      "musicxml_mapping": "pedal@type=start",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 6,
+      "code": "pedal_release",
+      "category": "pedal",
+      "smufl_glyphs": {
+        "keyboardPedalUp": "U+E655",
+        "keyboardPedalUpSpecial": "U+E65D"
+      },
+      "musicxml_mapping": "pedal@type=stop",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 7,
+      "code": "pedal_half",
+      "category": "pedal",
+      "smufl_glyphs": {
+        "keyboardPedalHalf": "U+E656",
+        "keyboardPedalHalf2": "U+E65B",
+        "keyboardPedalHalf3": "U+E65C"
+      },
+      "musicxml_mapping": "sound@damper-pedal=50",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 8,
+      "code": "pedal_change",
+      "category": "pedal",
+      "smufl_glyphs": {
+        "keyboardPedalUpNotch": "U+E657"
+      },
+      "musicxml_mapping": "pedal@type=change",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 9,
+      "code": "pedal_sostenuto",
+      "category": "pedal",
+      "smufl_glyphs": {
+        "keyboardPedalSost": "U+E659"
+      },
+      "musicxml_mapping": "pedal@type=sostenuto",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 10,
+      "code": "arpeggio",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "arpeggiato": "U+E63C"
+      },
+      "musicxml_mapping": "arpeggiate",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 11,
+      "code": "arpeggio_up",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "arpeggiatoUp": "U+E634",
+        "wiggleArpeggiatoUpArrow": "U+EAAD"
+      },
+      "musicxml_mapping": "arpeggiate@direction=up",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 12,
+      "code": "arpeggio_down",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "arpeggiatoDown": "U+E635",
+        "wiggleArpeggiatoDownArrow": "U+EAAE"
+      },
+      "musicxml_mapping": "arpeggiate@direction=down",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 13,
+      "code": "accent",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "articAccentAbove": "U+E4A0",
+        "articAccentBelow": "U+E4A1"
+      },
+      "musicxml_mapping": "articulations/accent",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 14,
+      "code": "marcato",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "articMarcatoAbove": "U+E4AC",
+        "articMarcatoBelow": "U+E4AD"
+      },
+      "musicxml_mapping": "articulations/strong-accent",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 15,
+      "code": "tenuto",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "articTenutoAbove": "U+E4A4",
+        "articTenutoBelow": "U+E4A5"
+      },
+      "musicxml_mapping": "articulations/tenuto",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 16,
+      "code": "staccato",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "articStaccatoAbove": "U+E4A2",
+        "articStaccatoBelow": "U+E4A3"
+      },
+      "musicxml_mapping": "articulations/staccato",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 17,
+      "code": "staccatissimo",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "articStaccatissimoAbove": "U+E4A6",
+        "articStaccatissimoBelow": "U+E4A7"
+      },
+      "musicxml_mapping": "articulations/staccatissimo",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 18,
+      "code": "fermata",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "fermataAbove": "U+E4C0",
+        "fermataBelow": "U+E4C1"
+      },
+      "musicxml_mapping": "fermata",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 19,
+      "code": "trill",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "ornamentTrill": "U+E566"
+      },
+      "musicxml_mapping": "ornaments/trill-mark",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 20,
+      "code": "turn",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "ornamentTurn": "U+E567"
+      },
+      "musicxml_mapping": "ornaments/turn",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 21,
+      "code": "inverted_turn",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "ornamentTurnInverted": "U+E568"
+      },
+      "musicxml_mapping": "ornaments/inverted-turn",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 22,
+      "code": "mordent",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "ornamentMordent": "U+E56D"
+      },
+      "musicxml_mapping": "ornaments/mordent",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 23,
+      "code": "inverted_mordent",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "ornamentShortTrill": "U+E56C"
+      },
+      "musicxml_mapping": "ornaments/inverted-mordent",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 24,
+      "code": "breath",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "breathMarkComma": "U+E4CE"
+      },
+      "musicxml_mapping": "articulations/breath-mark",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 25,
+      "code": "caesura",
+      "category": "ornament_articulation",
+      "smufl_glyphs": {
+        "caesura": "U+E4D1"
+      },
+      "musicxml_mapping": "articulations/caesura",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 26,
+      "code": "ppp",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicPPP": "U+E52A"
+      },
+      "musicxml_mapping": "dynamics/ppp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 27,
+      "code": "pp",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicPP": "U+E52B"
+      },
+      "musicxml_mapping": "dynamics/pp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 28,
+      "code": "p",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicPiano": "U+E520"
+      },
+      "musicxml_mapping": "dynamics/p",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 29,
+      "code": "mp",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicMP": "U+E52C"
+      },
+      "musicxml_mapping": "dynamics/mp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 30,
+      "code": "mf",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicMF": "U+E52D"
+      },
+      "musicxml_mapping": "dynamics/mf",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 31,
+      "code": "f",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicForte": "U+E522"
+      },
+      "musicxml_mapping": "dynamics/f",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 32,
+      "code": "ff",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicFF": "U+E52F"
+      },
+      "musicxml_mapping": "dynamics/ff",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 33,
+      "code": "fff",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicFFF": "U+E530"
+      },
+      "musicxml_mapping": "dynamics/fff",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 34,
+      "code": "fp",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicFortePiano": "U+E534"
+      },
+      "musicxml_mapping": "dynamics/fp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 35,
+      "code": "sf",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicSforzando1": "U+E536"
+      },
+      "musicxml_mapping": "dynamics/sf",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 36,
+      "code": "sfz",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicSforzato": "U+E539"
+      },
+      "musicxml_mapping": "dynamics/sfz",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 37,
+      "code": "sfp",
+      "category": "dynamic",
+      "smufl_glyphs": {
+        "dynamicSforzandoPiano": "U+E537"
+      },
+      "musicxml_mapping": "dynamics/sfp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 38,
+      "code": "treble",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "gClef": "U+E050"
+      },
+      "musicxml_mapping": "clef/sign=G",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 39,
+      "code": "bass",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "fClef": "U+E062"
+      },
+      "musicxml_mapping": "clef/sign=F",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 40,
+      "code": "c_clef",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "cClef": "U+E05C"
+      },
+      "musicxml_mapping": "clef/sign=C",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 41,
+      "code": "natural",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "accidentalNatural": "U+E261"
+      },
+      "musicxml_mapping": "accidental=natural",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 42,
+      "code": "sharp",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "accidentalSharp": "U+E262"
+      },
+      "musicxml_mapping": "accidental=sharp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 43,
+      "code": "flat",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "accidentalFlat": "U+E260"
+      },
+      "musicxml_mapping": "accidental=flat",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 44,
+      "code": "double_sharp",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "accidentalDoubleSharp": "U+E263"
+      },
+      "musicxml_mapping": "accidental=double-sharp",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 45,
+      "code": "double_flat",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "accidentalDoubleFlat": "U+E264"
+      },
+      "musicxml_mapping": "accidental=flat-flat",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 46,
+      "code": "rest_whole",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "restWhole": "U+E4E3"
+      },
+      "musicxml_mapping": "rest+type=whole",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 47,
+      "code": "rest_half",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "restHalf": "U+E4E4"
+      },
+      "musicxml_mapping": "rest+type=half",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 48,
+      "code": "rest_quarter",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "restQuarter": "U+E4E5"
+      },
+      "musicxml_mapping": "rest+type=quarter",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 49,
+      "code": "rest_eighth",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "rest8th": "U+E4E6"
+      },
+      "musicxml_mapping": "rest+type=eighth",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 50,
+      "code": "rest_16",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "rest16th": "U+E4E7"
+      },
+      "musicxml_mapping": "rest+type=16th",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 51,
+      "code": "rest_32",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "rest32nd": "U+E4E8"
+      },
+      "musicxml_mapping": "rest+type=32nd",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 52,
+      "code": "rest_64",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "rest64th": "U+E4E9"
+      },
+      "musicxml_mapping": "rest+type=64th",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 53,
+      "code": "augmentation_dot",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "augmentationDot": "U+E1E7"
+      },
+      "musicxml_mapping": "note/dot",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 54,
+      "code": "repeat_dots",
+      "category": "clef_accidental_rest_dot",
+      "smufl_glyphs": {
+        "repeatDots": "U+E043"
+      },
+      "musicxml_mapping": "barline/repeat",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 55,
+      "code": "tuplet_2",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "tuplet2": "U+E882"
+      },
+      "musicxml_mapping": "time-modification/actual-notes=2",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 56,
+      "code": "tuplet_3",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "tuplet3": "U+E883"
+      },
+      "musicxml_mapping": "time-modification/actual-notes=3",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 57,
+      "code": "tuplet_5",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "tuplet5": "U+E885"
+      },
+      "musicxml_mapping": "time-modification/actual-notes=5",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 58,
+      "code": "tuplet_6",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "tuplet6": "U+E886"
+      },
+      "musicxml_mapping": "time-modification/actual-notes=6",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 59,
+      "code": "tuplet_7",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "tuplet7": "U+E887"
+      },
+      "musicxml_mapping": "time-modification/actual-notes=7",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 60,
+      "code": "segno",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "segno": "U+E047"
+      },
+      "musicxml_mapping": "direction-type/segno",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 61,
+      "code": "coda",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "coda": "U+E048"
+      },
+      "musicxml_mapping": "direction-type/coda",
+      "cv_priority": "candidate"
+    },
+    {
+      "id": 62,
+      "code": "repeat_start",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "repeatLeft": "U+E040"
+      },
+      "musicxml_mapping": "repeat@direction=forward",
+      "cv_priority": "cv_first"
+    },
+    {
+      "id": 63,
+      "code": "repeat_end",
+      "category": "tuplet_navigation",
+      "smufl_glyphs": {
+        "repeatRight": "U+E041"
+      },
+      "musicxml_mapping": "repeat@direction=backward",
+      "cv_priority": "cv_first"
+    }
+  ]
+}
