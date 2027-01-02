@@ -133,7 +133,9 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     const unsubscribe=clock.onFrame(paint)
     const pan=(value:number)=>configure.current({pan:clamp(value, -((data.high+data.low)/2),127-(data.high+data.low)/2)})
     function wheel(e:WheelEvent) {
+      if(e.defaultPrevented) return
       e.preventDefault()
+      if(document.querySelector('.popup,dialog[open]')) return
       pan(view.pan-Math.sign(e.deltaY)*3)
     }
     follow.current=()=>{

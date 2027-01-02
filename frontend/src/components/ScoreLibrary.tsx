@@ -127,7 +127,7 @@ export function ScoreLibrary({apiKey,id,pieces,visible,close,choose,openSaved,re
             {s.job_id===id && <Check/>}</button>
           <button data-tooltip aria-label={'Xóa '+s.title} className="danger" onClick={()=>ask({items:[s]})}><Trash2/></button>
         </div>)}
-        <h2>Bản nhạc mẫu</h2>
+        <h2 className="menu-section-label">Bản nhạc mẫu</h2>
         {Object.entries(pieces).filter(([,name])=>matches(name)).map(([key,name])=>
           <button key={key} onClick={()=>choose(key)}><small>{key==='study'?'♫':key}</small>{name}{key===id && <Check/>}</button>)}
       </div>

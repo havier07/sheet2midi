@@ -75,7 +75,7 @@ try {
   await position(21818.176)
   await page.locator('.master input').press('End')
   await page.locator('.tune').click()
-  await page.getByLabel('Preset âm thanh').selectOption('hall')
+  await page.getByLabel('Chế độ âm thanh').selectOption('hall')
   await page.getByRole('switch',{name:'Smart Bass Boost'}).click()
   await page.getByRole('switch',{name:'Máy đếm nhịp'}).click()
   await page.getByRole('switch',{name:'Chia phách'}).click()

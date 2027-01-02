@@ -134,6 +134,9 @@ try {
   await panel.getByText('Bản mới',{exact:true}).waitFor()
   await text('Mở').click()
   await button('Sửa bản nhạc').waitFor()
+  await page.locator('.rollCanvas').hover()
+  await page.mouse.wheel(0,120)
+  await page.waitForFunction(()=>window.pan!==0 && Number.isFinite(window.pan))
   await page.locator('.tune').click()
   const key=page.locator('.keyName')
   assert.equal(await key.innerText(),'D (Gốc)')
@@ -146,6 +149,11 @@ try {
     const snapshot=()=>[window.scrollY,document.querySelector('.settings>.surface').scrollTop,
       document.querySelector('.viewport').scrollTop,window.pan,window.left]
     const before=snapshot()
+    const wheel=target=>target.dispatchEvent(new WheelEvent('wheel',{deltaY:100,cancelable:true,bubbles:true}))
+    for(const target of [el.closest('.keyMenu'),el.closest('.keyMenu').querySelector('button'),
+      document.querySelector('.settings'),document.querySelector('.rollCanvas')]) {
+      if(wheel(target)) throw Error('Unblocked wheel '+target.className)
+    }
     const leaks=[]
     for(const type of ['wheel','touchmove']) document.addEventListener(type,()=>leaks.push(type),{once:true})
     const cancelled=[new WheelEvent('wheel',{deltaY:100,cancelable:true,bubbles:true}),

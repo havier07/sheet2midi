@@ -47,7 +47,7 @@ try {
     new MutationObserver(()=>{
       const lines=[...document.querySelectorAll('[role=log] div')].map(x=>x.textContent)
       if(lines.length>window.lines.length) window.lines=lines
-      const value=document.querySelector('.jobPanel b')?.textContent
+      const value=document.querySelector('.jobPanel .jobPercent')?.textContent
       if(value && value!==window.historyLog.at(-1)) window.historyLog.push(value)
     }).observe(document.body,{subtree:true,childList:true,characterData:true})
   })

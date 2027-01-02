@@ -60,8 +60,14 @@ export function Tooltip() {
     }
     el.showPopover?.()
     place()
+    const observer=new MutationObserver(()=>{
+      const {tooltip}=anchor.el.dataset
+      const text=tooltip==='true'?anchor.el.getAttribute('aria-label'):tooltip
+      setAnchor(text?{el:anchor.el,text}:undefined)
+    })
+    observer.observe(anchor.el,{attributes:true,attributeFilter:['aria-label','data-tooltip']})
     window.addEventListener('resize',place)
-    return ()=>window.removeEventListener('resize',place)
+    return ()=>{observer.disconnect();window.removeEventListener('resize',place)}
   },[anchor])
   return tip.content && <AnimatedPopover className="hint" role="tooltip" popover="manual" ref={node}
     {...tip.props}>{tip.content.text}</AnimatedPopover>

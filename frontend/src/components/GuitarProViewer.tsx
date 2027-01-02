@@ -7,7 +7,7 @@ import type { AlphaTabApi } from '@coderline/alphatab'
 export const extensions='.gp3,.gp4,.gp5,.gpx,.gp'
 export function accepts(file:File) { return /\.(gp[345x]?)$/i.test(file.name) }
 
-export default function GuitarProViewer({file,close}:{file:File;close:()=>void}) {
+export default function GuitarProViewer({file,close,progress}:{file:File;close:()=>void;progress?:React.ReactNode}) {
   const root=useRef<HTMLDivElement>(null)
   const api=useRef<AlphaTabApi | null>(null)
   const [playing,setPlaying]=useState(false)
@@ -42,6 +42,7 @@ export default function GuitarProViewer({file,close}:{file:File;close:()=>void})
   return <main className="guitar">
     <header>
       <button onClick={close} data-tooltip aria-label="Về phòng nhạc"><ArrowLeft/>Sheet2Midi</button>
+      {progress}
       <strong><Filename name={file.name}/></strong>
       {tracks.length>1 && <SelectDropdown aria-label="Bè Guitar Pro" value={index} onChange={e=>{
         const next=+e.target.value

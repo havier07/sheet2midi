@@ -10,7 +10,12 @@ import { JobRequestError, Sheet2MidiClient, type Progress, type JobDiagnostic,
 const steps=['Nhập tệp','Sơ xử lý','Nhận dạng','Ghép lời','Kiểm tra','Biên dịch','Hoàn tất']
 const stages=['INGESTION','PREPROCESSING','OMR_RECOGNITION','TEXT_AND_MERGE','SANITIZATION','COMPILATION']
 
+export type ImportState={phase:'running'|'failed'|'done';event?:Progress;message?:string}
+
 type Props={
+  visible:boolean
+  minimize:()=>void
+  report:(state:ImportState)=>void
   motion:React.HTMLAttributes<HTMLDialogElement>
   initial:File[]
   apiKey:string
@@ -18,7 +23,7 @@ type Props={
   ready:(id:string,name:string,ctx:AudioContext|undefined,key:string,formats?:ExportFormat[])=>void
 }
 
-function duration(seconds:number) {
+export function duration(seconds:number) {
   if(seconds>0 && seconds<1) return '<1s'
   const s=Math.max(0,Math.ceil(seconds))
   return s<60 ? s+'s' : Math.floor(s/60)+' phút '+String(s%60).padStart(2,'0')+'s'
@@ -92,7 +97,7 @@ function Diagnostic({detail}:{detail:JobDiagnostic}) {
   </div>
 }
 
-export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Props) {
+export default function JobProgressPanel({visible,minimize,report,motion,initial,apiKey,close,ready}:Props) {
   const [files,setFiles]=useState(initial)
   const [key,setKey]=useState(apiKey)
   const [busy,setBusy]=useState(false)
@@ -141,12 +146,13 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
   const current=log.at(-1)
   useEffect(()=>{
     if(history.current) history.current.scrollTop=history.current.scrollHeight
-  },[log.length])
+  },[log.length,visible])
   const step=current?.status.startsWith('completed')?6:stages.indexOf(
     log.filter(e=>e.status==='running').at(-1)?.stage??'')
   useEffect(()=>()=>cleanup.current(),[])
   function dismiss() {
-    if(!busy) close()
+    if(busy) minimize()
+    else close()
   }
   function choose(list:FileList|null) {
     if(list?.length && !busy) {
@@ -162,6 +168,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
   async function start() {
     if(!result || result.blockingErrors.length || busy) return
     cleanup.current()
+    report({phase:'running'})
     setBusy(true);setError('');setDiagnostic(undefined);setLog([]);setCache(false);setJob('')
     const client=new Sheet2MidiClient(apiBase,key)
     const controller=new AbortController()
@@ -177,6 +184,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
     function fail(e:Error) {
       if(controller.signal.aborted) return
       cleanup.current();setBusy(false)
+      report({phase:'failed',message:e.message})
       if(e instanceof JobRequestError) setDiagnostic(e.detail)
       else setError(e.message)
     }
@@ -201,6 +209,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
         const event=queue.shift()
         timer=undefined
         if(!event) return
+        report({phase:'running',event})
         setLog(prev=>prev.at(-1)?.message===event.message && prev.at(-1)?.stage===event.stage
           ? [...prev.slice(0,-1),event] : [...prev,event])
         if(event.status==='failed' || event.status==='cancelled') {
@@ -221,12 +230,15 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
       },fail)
     } catch(e) {fail(e as Error)}
   }
+  // Hiding the dialog must not unmount the subscription, log or audio unlock.
+  if(!visible) return null
   return <AnimatedModal {...motion} className="jobPanel" aria-label="Nhập bản nhạc"
     onCancel={e=>{e.preventDefault();dismiss()}}
+    onClick={e=>{if(e.target===e.currentTarget) dismiss()}}
     onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
     onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files)}}>
     <div className="row"><h2>Nhập bản nhạc</h2>
-      <button disabled={busy} data-tooltip aria-label="Đóng" onClick={dismiss}><X/></button></div>
+      <button data-tooltip aria-label="Đóng" onClick={dismiss}><X/></button></div>
     <input hidden multiple type="file" ref={input} onChange={e=>{choose(e.target.files);e.target.value=''}}/>
     {!busy && <button className="fileZone" onClick={()=>input.current?.click()}>
       <FileUp/>Chọn hoặc thả một bản nhạc hay nhiều ảnh</button>}
@@ -254,7 +266,7 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
     {!busy && <small>Hỗ trợ MIDI (.mid, .midi), MusicXML, MXL, MEI, ABC, Kern, MuseScore, PDF và ảnh. Kéo ảnh để sắp xếp thứ tự trang.</small>}
     {(busy||log.length>0) && <>
       <div className="row"><strong>{cache?'Đã có trong bộ nhớ đệm':'Tiến trình'}</strong>
-        <b>{current?.progress??0}%</b></div>
+        <b className="jobPercent">{current?.progress??0}%</b></div>
       <div className="jobTrack"><div style={{transform:'scaleX('+((current?.progress??0)/100)+')'}}/></div>
       <div className="jobSteps">{steps.map((name,i)=><span key={name} aria-current={i<=step}>{name}</span>)}</div>
       {current && !cache && <Timing event={current}/>}
@@ -274,8 +286,9 @@ export default function JobProgressPanel({motion,initial,apiKey,close,ready}:Pro
       </div></div>
     </details>}
     <div className="row submit">
-      {busy?<button disabled={!job} onClick={()=>void new Sheet2MidiClient(apiBase,key).cancelJob(job)
-        .catch(e=>setError(e.message))}>Hủy</button>:
+      {busy?<><button onClick={minimize}>Chạy ngầm</button>
+        <button disabled={!job} onClick={()=>void new Sheet2MidiClient(apiBase,key).cancelJob(job)
+        .catch(e=>setError(e.message))}>Hủy</button></>:
         <button className="convert" disabled={!files.length || !result || !!result.blockingErrors.length} onClick={start}>Chuyển đổi</button>}
     </div>
   </AnimatedModal>

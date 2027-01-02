@@ -39,10 +39,24 @@ try {
   })
   await page.goto(server.resolvedUrls.local[0])
   await ready()
+  async function sections(selector,names) {
+    const rows=await el(selector+' .menu-section-label').evaluateAll(nodes=>nodes.map(n=>{
+      const css=getComputedStyle(n)
+      return [n.innerText,css.fontSize,css.fontWeight,css.textTransform,css.letterSpacing,css.color]
+    }))
+    assert.deepEqual(rows.map(r=>r[0]),names)
+    rows.forEach(([, ...values])=>assert.deepEqual(values,['11px','600','uppercase','0.88px','rgba(148, 163, 184, 0.78)']))
+  }
+  await el('.download').click()
+  await sections('.export',['ÂM THANH & MIDI','BẢN NHẠC','TỪNG BÈ MIDI'])
+  await el('.picker>button').click()
+  await sections('.library',['BẢN NHẠC MẪU'])
+  await el('.brand').click()
   await el('.tune').hover()
   const bounds=await page.getByRole('tooltip').boundingBox()
   assert.ok(bounds.x>=0 && bounds.y>=0 && bounds.x+bounds.width<=1350 && bounds.y+bounds.height<=850)
   await el('.tune').click()
+  await sections('.settings',['GIAO DIỆN & TÔNG','PHÁT & LUYỆN TẬP','ÂM THANH','MIXER'])
   assert.equal(await el('[title][data-tooltip],[title] [data-tooltip],[data-tooltip] [title],button[title]').count(),0)
   const mode=label('Hiệu ứng chuyển động')
   assert.deepEqual(await mode.locator('option').evaluateAll(os=>os.map(o=>o.value)),['full','auto','minimal','off'])
@@ -62,6 +76,26 @@ try {
   assert.deepEqual(grid.map(g=>g[0]),[.25,.5,.75,.9,1,1.1,1.25,1.5,1.75,2].map(v=>v+'×'))
   assert.equal(new Set(grid.map(g=>g[1])).size,2)
   assert.ok(grid[4][1]<grid[5][1])
+  const sample=()=>page.evaluate(()=>{
+    const controls=['.speed>button','.speedMenu input[type=number]','.tune','.master']
+    return controls.map(s=>{
+      const el=document.querySelector(s),r=el.getBoundingClientRect()
+      return [r.x,r.width,getComputedStyle(el).fontVariantNumeric]
+    })
+  })
+  const initial=await sample()
+  assert.ok(initial.slice(0,2).every(row=>row[2]==='tabular-nums'))
+  const rail=await slider.boundingBox()
+  await page.mouse.move(rail.x+1,rail.y+8)
+  await page.mouse.down()
+  for(let i=0;i<=20;i++) {
+    await page.mouse.move(rail.x+rail.width*i/20,rail.y+8)
+    const value=await number.inputValue()
+    assert.match(value,/^\d(\.\d{1,2})?$/)
+    assert.equal(await speed.getAttribute('value'),value)
+    assert.deepEqual(await sample(),initial)
+  }
+  await page.mouse.up()
   await button('2×').click()
   assert.equal(await slider.inputValue(),'1400')
   await button('Tăng tốc độ').click()
@@ -117,7 +151,7 @@ try {
   await el('.tune').click()
   await label('Độ lệch Bluetooth').press('End')
   await label('Đếm vào').selectOption('2')
-  await label('Preset âm thanh').selectOption('hall')
+  await label('Chế độ âm thanh').selectOption('hall')
   await label('Âm vang').selectOption('1')
   for(const name of ['Chia phách','Smart Bass Boost']) await page.getByRole('switch',{name}).click()
   await button('Tăng bán cung').click()
@@ -135,7 +169,7 @@ try {
   assert.equal(await el('.master input').inputValue(),'400')
   assert.equal(await el('.grip').getAttribute('aria-valuenow'),height)
   await el('.tune').click()
-  for(const [name,v] of [['Độ lệch Bluetooth','250'],['Đếm vào','2'],['Preset âm thanh','hall'],['Âm vang','1'],['Ô A','2']])
+  for(const [name,v] of [['Độ lệch Bluetooth','250'],['Đếm vào','2'],['Chế độ âm thanh','hall'],['Âm vang','1'],['Ô A','2']])
     assert.equal(await label(name).inputValue(),v,name)
   for(const name of ['Máy đếm nhịp','Chia phách','Smart Bass Boost','Lặp A–B'])
     assert.equal(await page.getByRole('switch',{name}).getAttribute('aria-checked'),'true')
@@ -160,7 +194,7 @@ try {
   assert.equal(await el('.master input').inputValue(),'0')
   assert.equal(await speed.getAttribute('value'),'4')
   await el('.tune').click()
-  assert.equal(await label('Preset âm thanh').inputValue(),'standard')
+  assert.equal(await label('Chế độ âm thanh').inputValue(),'standard')
   assert.equal(await page.getByRole('switch',{name:'Máy đếm nhịp'}).getAttribute('aria-checked'),'false')
   assert.deepEqual(errors,[])
   console.log('Tooltip, motion off, speed grid, audio rates, storage and score isolation passed')

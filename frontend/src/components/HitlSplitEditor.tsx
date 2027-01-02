@@ -416,9 +416,9 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
       <div className="editGroup history">
         <button data-tooltip aria-label="Undo (Ctrl+Z)" disabled={locked || !steps.length} onClick={()=>travel(true)}><Undo2/></button>
         <button data-tooltip aria-label="Redo (Ctrl+Shift+Z)" disabled={locked || !future.length} onClick={()=>travel(false)}><Redo2/></button>
-        <button data-tooltip aria-label="Nghe thử ô hiện tại" disabled={!bar} onClick={hear}><Volume2/>Nghe ô</button>
+        <button data-tooltip="Nghe thử ô hiện tại" aria-label="Nghe ô" disabled={!bar} onClick={hear}><Volume2/>Nghe ô</button>
         <small role="status" data-saving={busy || !!count}>{status}</small>
-        <button className="saveDraft" data-tooltip aria-label="Lưu (Ctrl+S)" disabled={locked || !count} onClick={()=>void save()}>
+        <button className="saveDraft" data-tooltip="Lưu (Ctrl+S)" aria-label={count?`Lưu · ${count}`:'Lưu'} disabled={locked || !count} onClick={()=>void save()}>
           <Save/>Lưu{count?' · '+count:''}</button>
         <button disabled={busy || !count} onClick={()=>ask({kind:'discard'})}>Hủy nháp</button>
       </div>
@@ -428,7 +428,7 @@ export default function HitlSplitEditor({score,apiKey,saving,replace,listen,chil
           <button disabled={locked} onClick={()=>move(2)} data-tooltip aria-label="Chuyển tay hoặc bè (Alt+2)">{(item.staves??1)>1?'Tay 2':'Bè 2'}</button>
           {chord && group.map(r=><button className="member" key={r.note_id} disabled={locked}
             aria-pressed={r===item} onClick={()=>focus(items.indexOf(r))}>{pitchLabel(r)}</button>)}
-          <button data-tooltip aria-label="Chồng thêm nốt" disabled={locked || pitch==null} onClick={()=>insert('ADD_CHORD_MEMBER')}>+ Hợp âm</button>
+          <button data-tooltip="Chồng thêm nốt" aria-label="+ Hợp âm" disabled={locked || pitch==null} onClick={()=>insert('ADD_CHORD_MEMBER')}>+ Hợp âm</button>
           <button disabled={locked || chord || item.grace || (pitch==null && !item.rest)} onClick={toggleRest}>
             {item.rest?'Đổi thành nốt':'Đổi thành lặng'}</button>
         </div>

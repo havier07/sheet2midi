@@ -7,7 +7,7 @@ import { KeyWheel } from './KeyWheel'
 import { Bluetooth, X } from 'lucide-react'
 import type { SpessaEngine } from '../player/SpessaEngine'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
-import { useState } from 'react'
+import { useLayoutEffect,useRef,useState } from 'react'
 
 export default function Settings({engine,clock,close,motion}: {
   motion: React.HTMLAttributes<HTMLElement>
@@ -16,14 +16,31 @@ export default function Settings({engine,clock,close,motion}: {
   const {mix,score} = engine
   const [mode,choose]=useState(document.documentElement.dataset.motion)
   const [offset,setOffset] = useState(clock.offsetMs)
+  const panel=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const box=panel.current!, surface=box.firstElementChild!
+    function contain(e:Event) {
+      e.stopPropagation()
+      if(!surface.contains(e.target as Node) || surface.scrollHeight<=surface.clientHeight ||
+        (e instanceof WheelEvent && (e.deltaY<0 ? surface.scrollTop<=0 :
+          surface.scrollTop+surface.clientHeight>=surface.scrollHeight-1))) e.preventDefault()
+    }
+    box.addEventListener('wheel',contain,{passive:false})
+    box.addEventListener('touchmove',contain,{passive:false})
+    return ()=>{
+      box.removeEventListener('wheel',contain)
+      box.removeEventListener('touchmove',contain)
+    }
+  },[])
   function toggle(key:'muted'|'solo', channel:number) {
     const channels = new Set(mix[key])
     if (channels.has(channel)) channels.delete(channel)
     else channels.add(channel)
     engine.configure({[key]:channels})
   }
-  return <AnimatedPopover {...motion} className="settings popup" role="dialog" aria-label="Tùy chỉnh">
+  return <AnimatedPopover ref={panel} {...motion} className="settings popup" role="dialog" aria-label="Tùy chỉnh">
     <div className="row"><h2>Tùy chỉnh</h2><button data-tooltip aria-label="Đóng" onClick={close}><X/></button></div>
+    <h3 className="menu-section-label">Giao diện &amp; tông</h3>
     <div className="row">Hiệu ứng chuyển động
       <SelectDropdown aria-label="Hiệu ứng chuyển động" value={mode} onChange={e=>{
         const next=e.target.value as MotionMode
@@ -39,6 +56,7 @@ export default function Settings({engine,clock,close,motion}: {
     <div className="row">Chuyển tông
       <KeyWheel engine={engine}/>
     </div>
+    <h3 className="menu-section-label">Phát &amp; luyện tập</h3>
     <div className="row"><span><Bluetooth size={16}/>Độ lệch Bluetooth</span>
       <button data-tooltip aria-label="Đặt lại độ lệch" onClick={()=>{clock.offsetMs=0; setOffset(0)}}>{offset} ms</button>
     </div>
@@ -60,8 +78,9 @@ export default function Settings({engine,clock,close,motion}: {
     </div>
     <div className="row">Chia phách<ToggleSwitch label="Chia phách" checked={mix.subdivision}
       change={subdivision=>engine.configure({subdivision})}/></div>
-    <div className="row mixer"><h2>Âm thanh</h2>
-      <SelectDropdown aria-label="Preset âm thanh" value={mix.preset}
+    <h3 className="menu-section-label">Âm thanh</h3>
+    <div className="row">Chế độ âm thanh
+      <SelectDropdown aria-label="Chế độ âm thanh" value={mix.preset}
         onChange={e=>engine.configure({preset:e.target.value as Preset,reverb:e.target.value==='hall'?2:0})}>
         <option value="standard">Chuẩn</option><option value="hall">Hòa nhạc</option>
         <option value="bass">Tăng Bass</option><option value="clarity">Rõ nét</option>
@@ -74,7 +93,7 @@ export default function Settings({engine,clock,close,motion}: {
         <option value="0">Tắt</option><option value="1">Nhẹ</option><option value="2">Sâu</option>
       </SelectDropdown>
     </div>
-    <div className="row mixer"><h2>Mixer</h2><small>{score.tracks.length} kênh</small>
+    <div className="row mixer"><h3 className="menu-section-label">Mixer</h3><small>{score.tracks.length} kênh</small>
       <button onClick={()=>engine.configure({muted:new Set(),solo:new Set()})}>Đặt lại</button>
     </div>
     {score.tracks.map(({channel,name,color})=><div className="channel" key={channel}>

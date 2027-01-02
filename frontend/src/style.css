@@ -125,7 +125,7 @@ input[type=range]::-moz-range-thumb {background:#eafffa;border:3px solid var(--m
 .tools {font-size:13px}
 .tools button[aria-pressed=true] {color:var(--mint)}
 .speed {position:relative}
-.speed>button {min-width:70px;font-weight:600;background:#23354e;font-variant-numeric:tabular-nums}
+.speed>button {width:78px;flex:none;white-space:nowrap;font-weight:600;background:#23354e;font-variant-numeric:tabular-nums}
 .tune {width:38px;height:38px;border:1px solid #ffffff16}
 meter {width:34px;height:10px}
 meter::-webkit-meter-bar {background:#4a4e57;border:0}
@@ -145,7 +145,15 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
   left:0;z-index:50;max-height:60vh;
 }
 .export,.settings {right:2vw}
-.library h2,.export h2 {margin:7px 9px 10px;color:#bfc5ce;font-size:13px}
+.popup .menu-section-label,.settings .mixer {
+  font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:rgba(148,163,184,.78);
+  margin:9px 0 0;border-top:1px solid rgba(255,255,255,.07);padding:14px 0 6px
+}
+:is(.library,.export) .menu-section-label {padding-inline:9px}
+.popup .menu-section-label:first-child {margin-top:0;border:0;padding-top:6px}
+.settings .mixer {text-transform:none;letter-spacing:normal;gap:8px;padding:10px 0 5px}
+.mixer .menu-section-label:first-child {padding:0}
+.mixer button {min-height:28px;font-size:12px;color:var(--mint)}
 .library button,.export button,.export a {width:100%;justify-content:start;min-height:39px;text-decoration:none}
 .library small {color:var(--muted);min-width:28px}
 .library svg {margin-left:auto}
@@ -156,7 +164,6 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
 .counter {gap:2px}
 .counter svg.lucide {width:15px}
 .full {width:100%}
-.mixer {border-top:1px solid #ffffff1f;margin:9px 0 5px;padding-top:10px}
 .mixer small {margin-right:auto}
 .channel {padding:5px 0}
 .channel i {width:9px;height:9px;flex:none;border-radius:50%}

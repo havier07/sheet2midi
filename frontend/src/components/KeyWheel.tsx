@@ -60,12 +60,12 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
     }
     function scroll(e:WheelEvent) {
       block(e)
-      if(e.deltaY) pick(goal.current+Math.sign(e.deltaY)*clamp(Math.round(Math.abs(e.deltaY)/100),1,5))
+      if(list.contains(e.target as Node) && e.deltaY) pick(goal.current+Math.sign(e.deltaY)*clamp(Math.round(Math.abs(e.deltaY)/100),1,5))
     }
     place()
     list.focus({preventScroll:true})
-    list.addEventListener('touchmove',block,{passive:false})
-    list.addEventListener('wheel',scroll,{passive:false})
+    box.addEventListener('touchmove',block,{passive:false})
+    box.addEventListener('wheel',scroll,{passive:false})
     document.addEventListener('pointerdown',outside,true)
     document.addEventListener('focusin',outside,true)
     document.addEventListener('scroll',place,true)
@@ -73,8 +73,8 @@ export function KeyWheel({engine}:{engine:SpessaEngine}) {
     return ()=>{
       cancelAnimationFrame(frame.current)
       drag.current=undefined
-      list.removeEventListener('touchmove',block)
-      list.removeEventListener('wheel',scroll)
+      box.removeEventListener('touchmove',block)
+      box.removeEventListener('wheel',scroll)
       document.removeEventListener('pointerdown',outside,true)
       document.removeEventListener('focusin',outside,true)
       document.removeEventListener('scroll',place,true)

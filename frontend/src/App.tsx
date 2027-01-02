@@ -7,10 +7,11 @@ import SpeedPopover,{speedStep} from './components/SpeedPopover'
 import { apiBase } from './apiBase.ts'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import HitlSplitEditor, { DraftGuard, type Guard } from './components/HitlSplitEditor'
-import JobProgressPanel from "./components/JobProgressPanel"
+import {ImportButton,ImportToast} from './components/ImportButton'
+import JobProgressPanel,{type ImportState} from "./components/JobProgressPanel"
 import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
 import { printScore } from './printScore'
-import { Pencil, FileUp, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
+import { Pencil, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
@@ -65,7 +66,39 @@ function Library() {
   const [upload,showUpload]=useState<{files:File[];key:number}>()
   const uploadId=useRef(0)
   const setUpload=(files?:File[])=>showUpload(files && {files,key:++uploadId.current})
-  const modal=usePresence(upload)
+  const [hidden,setHidden]=useState(false)
+  const minimized=useRef(false)
+  const [progress,report]=useState<ImportState>()
+  const [done,setDone]=useState<Loaded & {job:string}>()
+  const [toast,showToast]=useState(false)
+  const modal=usePresence(hidden?undefined:upload)
+  const active=upload??modal.content
+  function background(value:boolean) {
+    minimized.current=value
+    setHidden(value)
+    showToast(value)
+  }
+  function launch(result:Loaded & {job:string}) {
+    setUpload(undefined)
+    setDone(undefined)
+    report(undefined)
+    background(false)
+    setGp(undefined)
+    setLoaded(result)
+    setId(result.job)
+    bump(n=>n+1)
+  }
+  function openImport() {
+    if(done) guard.current(()=>{
+      let ctx:AudioContext|undefined
+      try {ctx=new AudioContext({latencyHint:'interactive'});void ctx.resume().catch(()=>{})}
+      catch { /* The user can start playback manually. */ }
+      launch({...done,ctx})
+    })
+    else if(upload) background(false)
+    else guard.current(()=>setUpload([]))
+  }
+  const pill=<ImportButton state={hidden?progress:undefined} open={openImport}/>
   const [loaded,setLoaded]=useState<Loaded>()
   const [gp,setGp]=useState<File>()
   const [drag,setDrag]=useState(false)
@@ -80,32 +113,43 @@ function Library() {
     e.preventDefault()
     setDrag(false)
     const files=Array.from(e.dataTransfer.files)
+    if(upload) {openImport();return}
     if(files.length) guard.current(()=>{
       if(files.length===1 && accepts(files[0])) read(files[0])
-      else setUpload(files)
+      else {setDone(undefined);report(undefined);background(false);setUpload(files)}
     })
   }}>
     <input hidden type="file" accept={extensions} ref={input} onChange={e=>{read(e.target.files?.[0]);e.target.value=''}}/>
     {dropped.content && <div className="drop" {...dropped.props}>Thả bản nhạc hoặc các trang ảnh</div>}
-    {modal.content && <JobProgressPanel key={modal.content.key} motion={modal.props} initial={modal.content.files} apiKey={loaded?.key??''}
-      close={()=>setUpload(undefined)} ready={(job,name,ctx,key,formats)=>{
-        setUpload(undefined);setGp(undefined);setLoaded({name,ctx,key,formats});setId(job);bump(n=>n+1)
+    {active && <JobProgressPanel key={active.key} motion={modal.props} visible={!!modal.content}
+      initial={active.files} apiKey={loaded?.key??''} report={report} minimize={()=>background(true)}
+      close={()=>{setUpload(undefined);report(undefined);background(false)}} ready={(job,name,ctx,key,formats)=>{
+        const result={job,name,key,formats}
+        const foreground=!minimized.current
+        setUpload(undefined)
+        setDone(result)
+        background(true)
+        report({phase:'done',message:'Đã chuyển đổi '+name})
+        if(foreground) guard.current(()=>launch({...result,ctx}))
+        else void ctx?.close()
       }}/>}
-    {gp ? <GuitarProViewer key={gp.name+gp.lastModified+gp.size} file={gp} close={()=>setGp(undefined)}/>
+    <ImportToast state={toast && hidden && progress?.phase!=='running'?progress:undefined}
+      open={openImport} hide={()=>showToast(false)}/>
+    {gp ? <GuitarProViewer progress={hidden?pill:null} key={gp.name+gp.lastModified+gp.size} file={gp} close={()=>setGp(undefined)}/>
       : !id ? <main className="emptyLibrary">
         <FileMusic/><h1>Thư viện trống</h1>
-        <button className="openJob" data-tooltip aria-label="Nhập bản nhạc" onClick={()=>setUpload([])}><FileUp/>Nhập bản nhạc</button>
+        <ImportButton state={hidden?progress:undefined} open={openImport} empty/>
         <button onClick={()=>setId('study')}>Mở bản nhạc mẫu</button>
       </main>
       : <Player id={id} apiKey={loaded?.key??''} openSaved={(s,formats)=>{
         setLoaded({name:s?.filename??'',title:s?.title,key:loaded?.key??'',formats})
         setId(s?.job_id??'')
       }} key={id+revision} select={setId}
-        openJob={()=>setUpload([])} loaded={pieces[id]?undefined:loaded} openGp={()=>input.current?.click()}/>}
+        openJob={pill} loaded={pieces[id]?undefined:loaded} openGp={()=>input.current?.click()}/>}
   </div></DraftGuard.Provider>
 }
 
-type LibraryProps={apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:()=>void;loaded?:Loaded}
+type LibraryProps={apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:React.ReactNode;loaded?:Loaded}
 function Player({id,select,openGp,openJob,loaded,apiKey,openSaved}:LibraryProps & {id:string}) {
   const [score,setScore] = useState<Score>()
   const [error,setError] = useState('')
@@ -355,7 +399,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
           choose={key=>{if(key!==score.id) guard.current(()=>setPendingPiece(key));open('')}}
           close={()=>open('')} openSaved={openSaved} rename={rename}/>}
       </div>
-      <button className="openJob" data-tooltip aria-label="Nhập bản nhạc" onClick={()=>openJob && guard.current(openJob)}><FileUp/></button>
+      {openJob}
       <button className="openGp" data-tooltip aria-label="Mở hoặc thả tệp Guitar Pro" onClick={()=>openGp && guard.current(openGp)}><Guitar/><span>Guitar Pro</span></button>
       {loaded && !!score.meta.editor?.length && <button data-tooltip aria-label="Sửa bản nhạc" className="editScore"
         aria-pressed={editing} disabled={saving || loading} onClick={()=>{
@@ -375,7 +419,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
           <Download/><span>Tải về</span><ChevronDown size={14}/>
         </button>
         {downloads.content && <AnimatedPopover {...downloads.props} className="popup export">
-          <h2>Tải về</h2>
+          <h2 className="menu-section-label">Âm thanh &amp; MIDI</h2>
           {loaded ? <>
             <button disabled={exporting} onClick={()=>exportScore('expressive-midi')}>MIDI · Expressive</button>
             <button disabled={exporting} onClick={()=>exportScore('midi')}>MIDI · Quantized</button>
@@ -384,7 +428,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
             <a download href={score.base+'output_strict.mid'}>MIDI · Quantized</a>
           </>}
           <button onClick={download} disabled={rendering}>WAV · Bản gốc</button>
-          <h2>Bản nhạc</h2>
+          <h2 className="menu-section-label">Bản nhạc</h2>
           <button disabled={exporting} onClick={async()=>{
             open('');setExporting(true);setError('')
             try {await printScore(score.mei,title,composer)}
@@ -404,7 +448,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
               baseName+(pages.endsWith(' / 1')?'':'-trang-'+parseInt(pages))+'.svg')
             open('')
           }}>SVG · Trang {pages}</button>
-          <h2>Từng bè MIDI</h2>
+          <h2 className="menu-section-label">Từng bè MIDI</h2>
           {score.meta.stems.map((name,i)=><a key={i} download onClick={authorizedDownload}
             href={score.base+'stems/track_'+String(i+1).padStart(3,'0')+'.mid'}>{i+1} · {name}</a>)}
         </AnimatedPopover>}
