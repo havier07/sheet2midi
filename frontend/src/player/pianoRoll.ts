@@ -5,9 +5,9 @@ export const ruler = 21
 export type RollNote = Interval & {channel:number; color:string}
 export interface RollView {
   width:number; height:number; dpr:number; zoomX:number; zoomY:number; pan:number
-  hidden:number[]; transpose:number
+  hidden:number[]; transpose:number; reduced?:boolean
 }
-export interface RollFrame { ms:number; left:number; held?:boolean }
+export interface RollFrame { ms:number; left:number; held?:boolean; audition?:number }
 export type RollData = ReturnType<typeof rollData>
 export type RollMessage = {canvas:OffscreenCanvas; data:RollData} | {view:RollView} | RollFrame
 
@@ -85,6 +85,59 @@ export function geometry(data:RollData,v:RollView) {
 
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 const black = new Set([1,3,6,8,10])
+export const blackWidth=Math.round(keyboard*.62)
+type Geometry=ReturnType<typeof geometry>
+export function pianoKey(p:number,{row,y}:Geometry) {
+  const sharp=black.has(p%12)
+  const top=Math.round(y(p)),bottom=Math.round(y(p)+row)
+  const from=black.has((p+1)%12)?Math.round(y(p)-row/2):top
+  const to=black.has((p-1)%12)?Math.round(y(p)+1.5*row):bottom
+  return {sharp,top,bottom,from,to}
+}
+
+export function pianoPitch(x:number,y:number,data:RollData,view:RollView) {
+  if(x<0 || x>=keyboard || y<ruler || y>=view.height) return
+  const g=geometry(data,view)
+  const near=Math.round((g.y(0)-y)/g.row+.5)
+  let white:number|undefined
+  for(let p=Math.max(0,near-1);p<=Math.min(127,near+1);p++) {
+    const k=pianoKey(p,g)
+    if(y<k.from || y>=k.to) continue
+    if(!k.sharp) white=p
+    else if(x<blackWidth) return p
+  }
+  return white
+}
+
+function label(ctx:Context,p:number,g:Geometry,h:number) {
+  if(g.row<6 || p%12 || p<24 || p>108) return
+  const {from,to}=pianoKey(p,g)
+  if(from<ruler || to>h) return
+  ctx.font='600 '+clamp(Math.floor(g.row),6,10)+'px sans-serif'
+  ctx.textBaseline='middle'
+  ctx.fillStyle='#182434'
+  ctx.fillText('C'+(p/12-1),blackWidth+2,(from+to)/2,keyboard-blackWidth-4)
+}
+
+function highlight(ctx:Context,p:number,g:Geometry,h:number,color:string) {
+  if(p<0 || p>127) return
+  const {sharp,top,bottom,from,to}=pianoKey(p,g)
+  const fill=(x:number,w:number,a:number,b:number)=>{
+    const start=Math.max(ruler,a)
+    if(b>start) ctx.fillRect(x,start,w,b-start)
+  }
+  ctx.fillStyle=color
+  if(sharp) {
+    fill(0,blackWidth-1,top,bottom)
+    ctx.fillStyle='#ffffff77'
+    fill(0,blackWidth-2,top,top+1)
+  } else {
+    // Two rectangles leave the black key faces and their outlines intact.
+    fill(0,blackWidth,top,bottom)
+    fill(blackWidth,keyboard-blackWidth-1,from,to-1)
+    label(ctx,p,g,h)
+  }
+}
 const at = (t:{ms:number})=>t.ms
 const backgrounds=new WeakMap<Context,{key:string;image:OffscreenCanvas|HTMLCanvasElement}>()
 function background(ctx:Context,data:RollData,v:RollView) {
@@ -102,31 +155,42 @@ function background(ctx:Context,data:RollData,v:RollView) {
   bg.fillRect(0,0,w,h)
   bg.font='11px sans-serif'
   bg.textBaseline='middle'
-  const {y,row}=geometry(data,v)
+  const g=geometry(data,v)
+  function gradient(width:number,a:string,b:string) {
+    const fill=bg.createLinearGradient?.(0,0,width,0)
+    fill?.addColorStop(0,a)
+    fill?.addColorStop(1,b)
+    return fill??a
+  }
+  const white=gradient(keyboard,'#e2e8f0','#f8fafc')
+  const ebony=gradient(blackWidth,'#374354','#0e1521')
   for(let p=0;p<128;p++) {
-    const top=Math.round(y(p)), bottom=Math.round(y(p)+row)
-    if(top>=h || bottom<ruler) continue
-    if(black.has(p%12)) {
-      bg.fillStyle='#1e2129'
+    const {sharp,top,bottom,from,to}=pianoKey(p,g)
+    if(from>=h || to<ruler) continue
+    if(sharp) {
+      bg.fillStyle='#191e27'
       bg.fillRect(keyboard,top,w,bottom-top)
+      continue
     }
     if(p%12===0) {
-      bg.fillStyle='#434853'
+      bg.fillStyle='#515d70'
       bg.fillRect(keyboard,bottom-1,w,1)
     }
-    bg.fillStyle='#e0e4ea'
-    bg.fillRect(0,top,keyboard-1,bottom-top)
-    const sharp=black.has(p%12)
-    bg.fillStyle=sharp?'#15181e':'#9aa3af'
-    bg.fillRect(0,sharp?top:bottom-1,28,sharp?bottom-top:1)
+    bg.fillStyle=white
+    bg.fillRect(0,from,keyboard-1,to-from)
+    bg.fillStyle='#94a3b8'
+    bg.fillRect(0,to-1,keyboard-1,1)
+    label(bg,p,g,h)
   }
-  // Labels are taller than a key on dense scores. Lay them over all keys.
-  if(row>=3) {
-    bg.fillStyle='#232530'
-    for(let p=0;p<128;p+=12) {
-      const center=y(p)+row*.5
-      if(center>ruler+5 && center<h-5) bg.fillText('C'+(p/12-1),30,center)
-    }
+  for(let p=0;p<128;p++) {
+    const {sharp,top,bottom}=pianoKey(p,g)
+    if(!sharp || top>=h || bottom<=ruler) continue
+    bg.fillStyle='#070c14'
+    bg.fillRect(0,top,blackWidth,bottom-top)
+    bg.fillStyle=ebony
+    bg.fillRect(0,top,blackWidth-2,Math.max(1,bottom-top-1))
+    bg.fillStyle='#ffffff35'
+    bg.fillRect(0,top,blackWidth-3,1)
   }
   bg.fillStyle='#181b21'
   bg.fillRect(0,0,w,ruler)
@@ -134,10 +198,11 @@ function background(ctx:Context,data:RollData,v:RollView) {
   return image
 }
 
-export function render(ctx:Context,data:RollData,v:RollView,{ms,left,held}:RollFrame) {
+export function render(ctx:Context,data:RollData,v:RollView,{ms,left,held,audition}:RollFrame) {
   const {width:w,height:h,dpr,hidden,transpose}=v
   if(w<=keyboard || h<=ruler) return
-  const {span,scale,row,y}=geometry(data,v)
+  const g=geometry(data,v)
+  const {span,scale,row,y}=g
   const right=left+span
   const x=(t:number)=>keyboard+(t-left)*scale
   const canvas=ctx.canvas
@@ -168,11 +233,13 @@ export function render(ctx:Context,data:RollData,v:RollView,{ms,left,held}:RollF
       const a=Math.max(keyboard,Math.round(x(n.start_ms)))
       const length=Math.max(2,Math.round(x(n.end_ms))-a-1)
       if(n.start_ms<=ms && ms<n.end_ms) {
-        rect(n.color,0,start,black.has(p%12)?28:keyboard-1,height+1)
+        highlight(ctx,p,g,h,n.color)
         active.push(a,start,length,height)
       } else rect(n.color,a,start,length,height)
     })
   }
+  if(audition!==undefined) highlight(ctx,audition,g,h,'#59efce')
+  ctx.font='11px sans-serif'
   for(const [color,batch] of batches) {
     ctx.fillStyle=color
     for(let i=0;i<batch.length;i+=4) ctx.fillRect(batch[i],batch[i+1],batch[i+2],batch[i+3])
@@ -193,7 +260,7 @@ export function render(ctx:Context,data:RollData,v:RollView,{ms,left,held}:RollF
   for(let i=0;i<active.length;i+=4) {
     const x=active[i],top=active[i+1],width=active[i+2],height=active[i+3]
     ctx.fillRect(x,top,width,height)
-    if(height>=9 && width>2) ctx.strokeRect(x+.5,top+.5,width-1,height-1)
+    if(!v.reduced && height>=9 && width>2) ctx.strokeRect(x+.5,top+.5,width-1,height-1)
   }
   if(ms<left || ms>right) return
   const pos=Math.round(clamp(x(ms),keyboard,w-2)*dpr)/dpr

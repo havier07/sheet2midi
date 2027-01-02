@@ -122,6 +122,15 @@ button:is(.switch,.checkBox):focus-visible {outline:2px solid var(--mint);outlin
 .advancedFields>div {overflow:hidden;min-height:0}
 .advancedFields:not([inert]) {grid-template-rows:1fr;opacity:1}
 .advanced label {font-size:13px;color:#c2cee1}
+.jobPanel .fileZone {transition:background var(--menu-in),border-color var(--menu-in),box-shadow var(--menu-in)}
+.fileZone svg {transition:transform var(--move-time,210ms) var(--ease-in)}
+.jobPanel .fileZone[data-ready=true] {border:1px solid #69f7d9;background:#2cdeba24;
+  box-shadow:0 0 0 3px #43fbd51a,0 0 22px #32ebcb26;color:#bcfff2}
+.fileZone[data-ready=true] svg {transform:translateY(var(--lift,-3px))}
+:root:is([data-motion=minimal],[data-motion=off]) .fileZone {--lift:0px}
+@media (prefers-reduced-motion:reduce) {
+  :root[data-motion=auto] .fileZone {--lift:0px}
+}
 :root[data-motion=minimal] {
   --surface-in:fadeIn;--surface-out:fadeOut;--menu-in:150ms ease;--menu-out:150ms ease;
   --fade-time:150ms;--move-time:0s;--spin:pulse;--shimmer:pulse;

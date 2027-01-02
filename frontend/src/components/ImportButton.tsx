@@ -1,22 +1,13 @@
-import {useEffect,useState} from 'react'
 import {CircleAlert,FileUp,X} from 'lucide-react'
 import {duration,type ImportState} from './JobProgressPanel'
 import {AnimatedPopover} from './Motion'
 import {usePresence} from './usePresence'
 
 export function ImportButton({state,open,empty=false}:{state?:ImportState;open:()=>void;empty?:boolean}) {
-  const [now,tick]=useState(Date.now)
-  const {phase,event}=state??{}
-  useEffect(()=>{
-    if(phase!=='running' || !event?.eta_seconds) return
-    tick(Date.now())
-    const timer=setInterval(()=>tick(Date.now()),1000)
-    return ()=>clearInterval(timer)
-  },[phase,event])
+  const {phase,event,estimate}=state??{}
   const percent=phase==='done'?100:Math.round(event?.progress??0)
-  const elapsed=event?.created_at?Math.max(0,(now-Date.parse(event.created_at))/1000):0
-  const remaining=(event?.eta_seconds??0)-elapsed
-  const eta=remaining>0?'Còn khoảng '+duration(remaining):event?.eta_seconds===0?'Đang hoàn tất…':'Đang ước tính…'
+  const remaining=estimate?.left??0
+  const eta=remaining>0?'Còn khoảng '+duration(remaining):estimate?.finishing?'Đang hoàn tất…':'Đang ước tính…'
   const hint=phase==='running'?[percent+'%',event?.message||'Đang tải tệp…',eta].join(' · '):
     state?.message||'Nhập bản nhạc'
   return <button className="openJob" aria-label="Nhập bản nhạc" data-phase={phase}

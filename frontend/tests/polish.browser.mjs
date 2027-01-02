@@ -97,9 +97,9 @@ try {
   }
   await page.mouse.up()
   await button('2×').click()
-  assert.equal(await slider.inputValue(),'1400')
+  assert.equal(await slider.inputValue(),'1500')
   await button('Tăng tốc độ').click()
-  assert.equal(await speed.getAttribute('value'),'2.1')
+  assert.equal(await speed.getAttribute('value'),'2.25')
   await button('Giảm tốc độ').click()
   assert.equal(await number.inputValue(),'2')
   for(const rate of [2.5,3,4]) {
@@ -139,7 +139,7 @@ try {
   await press('Enter')
   await press('Escape')
   await press('[')
-  assert.equal(await speed.getAttribute('value'),'3.9')
+  assert.equal(await speed.getAttribute('value'),'3.75')
   await press(']')
   assert.equal(await speed.getAttribute('value'),'4')
   await el('.grip').press('ArrowUp')

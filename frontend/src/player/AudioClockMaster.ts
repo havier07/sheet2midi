@@ -64,7 +64,7 @@ export class AudioClockMaster {
   private readonly lyrics: Cursor
   timestamp=0
   private previous = -Infinity
-  private raf = 0
+  wake = () => {}
   private changed = false
   private offset = 0
   private listeners = new Set<() => void>()
@@ -126,7 +126,7 @@ export class AudioClockMaster {
     if (m.lyric) this.singing.delete(m.lyric)
     this.changed = true
   }
-  update(t: number, reset = false) {
+  update(t: number, reset = false, playing=false) {
     this.time = t
     if (reset || t < this.previous || t - this.previous > 250) {
       this.counts.clear()
@@ -140,7 +140,7 @@ export class AudioClockMaster {
       this.notes.advance(t, this.add, this.remove)
       this.lyrics.advance(t, this.add, this.remove)
     }
-    if (reset || t !== this.previous) this.frames.forEach(fn => fn(t))
+    if (playing || reset || t !== this.previous) this.frames.forEach(fn => fn(t))
     this.previous = t
     if (this.changed) {
       this.changed = false
@@ -148,20 +148,28 @@ export class AudioClockMaster {
     }
   }
   run(read: () => {ms: number; ctx?: AudioContext; playing: boolean; floor?: number; speed?:number}, paint: (ms: number, now: number) => void) {
+    let raf=0
     const tick = (now: number, reset = false) => {
+      raf=0
       this.timestamp=now
       const {ms, ctx, playing, floor, speed} = read()
       const t = ctx && playing ? Math.max(floor??-Infinity,compensated(ms, ctx, this.offset,speed)) : ms
-      this.update(t, reset)
+      this.update(t, reset, playing)
       paint(t, now)
+      if(playing && !document.hidden) this.wake()
     }
-    const frame = (now: number) => { tick(now); this.raf = requestAnimationFrame(frame) }
-    const visible = () => { if (!document.hidden) tick(performance.now(), true) }
+    this.wake=()=>{if(!raf) raf=requestAnimationFrame(tick)}
+    const visible = () => {
+      cancelAnimationFrame(raf)
+      raf=0
+      if (!document.hidden) tick(performance.now(), true)
+    }
     document.addEventListener('visibilitychange', visible)
-    frame(performance.now())
+    tick(performance.now(),true)
     return () => {
       document.removeEventListener('visibilitychange', visible)
-      cancelAnimationFrame(this.raf)
+      this.wake=()=>{}
+      cancelAnimationFrame(raf)
     }
   }
 }

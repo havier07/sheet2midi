@@ -187,7 +187,7 @@ meter::-webkit-meter-optimum-value {background:var(--mint)}
   .tools button span {display:none}
 }
 @media(max-width:900px) {
-  .brand strong,.fps,.zoom button:last-child,.download span,.download svg:last-child {display:none}
+  .brand strong,.fps,.download span,.download svg:last-child {display:none}
   .paper {width:96%}
   .pages {padding-top:10px}
   .picker>button {max-width:28vw}

@@ -84,7 +84,9 @@ try {
   await dialog.locator('.convert').click()
   await dialog.locator('.jobTotals').waitFor()
   assert.deepEqual(await dialog.locator('[data-status=completed] .timeBadge').allTextContents(),['3s','35s'])
-  assert.match(await dialog.locator('[data-status=pending] .timeBadge').first().innerText(),/^khoảng 15s$/)
+  // 38 s spent on 27 s planned. After the first EMA update the 15 s page
+  // takes 16.925 s, rounded up in the UI.
+  assert.equal(await dialog.locator('[data-status=pending] .timeBadge').first().innerText(),'khoảng 17s')
   const remaining=dialog.locator('.jobTotals strong').last()
   const initial=await remaining.textContent()
   assert.match(initial,/^khoảng \d+s$/)
@@ -104,8 +106,11 @@ try {
     return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify(overdue)+'\n\n'})
   })
   await dialog.locator('.convert').click()
-  await dialog.locator('.jobTotals').getByText('đang hoàn tất...').waitFor()
-  assert.match(await dialog.locator('.jobPhases [data-status=running]').textContent(),/đang hoàn tất/)
+  await dialog.locator('.jobPhases [data-status=running]').getByText(/vượt dự kiến/).waitFor()
+  assert.doesNotMatch(await dialog.locator('.jobTiming').textContent(),/đang hoàn tất/)
+  assert.match(await remaining.textContent(),/^khoảng 28s$/)
+  assert.deepEqual(await dialog.locator('[data-status=pending] .timeBadge').allTextContents(),
+    ['khoảng 17s','khoảng 5s','khoảng 3s'])
   assert.deepEqual(errors,[])
   console.log('Mobile menu, ETA countdown, E311 and clipboard OK')
 } finally {await browser.close()}

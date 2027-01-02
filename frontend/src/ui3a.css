@@ -14,6 +14,12 @@ select.darkSelect:focus-visible {outline:2px solid var(--mint);outline-offset:2p
   border:0;color:inherit;font:inherit;font-variant-numeric:tabular-nums;cursor:text}
 .speedMenu input::-webkit-inner-spin-button,.speedMenu input::-webkit-outer-spin-button {appearance:none;margin:0}
 .speedMenu input[type=range] {width:100%;margin:9px 0 12px}
+.speedRail {position:relative;display:flex}
+.speedRail i {position:absolute;top:32px;left:7px;right:7px;height:6px;pointer-events:none;
+  background:linear-gradient(var(--mint),var(--mint)) center/1px 6px no-repeat,
+    radial-gradient(circle at 25% 25%,#c2d7e3 1px,transparent 1.6px),
+    radial-gradient(circle at 75% 25%,#c2d7e3 1px,transparent 1.6px)}
+.speedMenu .row button {touch-action:none;user-select:none}
 .speedPresets {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .speedPresets button {background:#23354e;font-size:13px;padding:0;min-width:0}
 .speedPresets button[aria-pressed=true] {background:#76efd21c;box-shadow:inset 0 0 0 1px #76efd2a0}

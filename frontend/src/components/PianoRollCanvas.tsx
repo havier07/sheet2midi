@@ -5,7 +5,8 @@ import { MoveHorizontal, MoveVertical, Minus, Plus, Piano } from 'lucide-react'
 import type { AudioClockMaster } from '../player/AudioClockMaster'
 import type { SpessaEngine } from '../player/SpessaEngine'
 import { clamp, upper } from '../player/score'
-import { RollScroll, geometry, jumps, keyboard, render, rollData, ruler, type RollView } from '../player/pianoRoll'
+import { RollScroll, geometry, jumps, keyboard, pianoPitch, render, rollData, ruler, type RollView } from '../player/pianoRoll'
+import { FrameBudget } from '../player/frameBudget'
 
 function zoomButtons(axis:string,zoom:number,change:(n:number)=>void) {
   return <div className="rollZoom">
@@ -17,7 +18,12 @@ function zoomButtons(axis:string,zoom:number,change:(n:number)=>void) {
   </div>
 }
 
-export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engine:SpessaEngine;clock:AudioClockMaster}) {
+type Props={open:boolean;engine:SpessaEngine;clock:AudioClockMaster;omr?:boolean
+  fps:React.RefObject<HTMLSpanElement|null>;onError:(message:string)=>void}
+export default function PianoRollCanvas({engine,clock,open,omr,fps,onError}:Props) {
+  const recognizing=useRef(omr)
+  recognizing.current=omr
+  const idle=useRef(()=>{})
   const {score,mix:{muted,solo,transpose}} = engine
   const data = useMemo(()=>rollData(score),[score])
   const marks = useMemo(()=>jumps(score),[score])
@@ -39,6 +45,20 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     let canvas=document.createElement('canvas')
     let worker:Worker | undefined, ctx:CanvasRenderingContext2D | null=null
     const scroll=new RollScroll()
+    const budget=new FrameBudget()
+    let start=0,frames=0,sent=0
+    let audition:number|undefined,playingKeys=false
+    function badge(rate:number,paused=false) {
+      if(!fps.current) return
+      fps.current.textContent=Math.round(rate)+' FPS'
+      const state=paused?'Nhàn rỗi':budget.level?'Tiết kiệm tải':'Tự động · Tối đa'
+      fps.current.dataset.tooltip=state+' · '+budget.hz+' Hz · Mục tiêu '+Math.round(budget.target)+' FPS'
+    }
+    idle.current=()=>{
+      start=frames=sent=0
+      budget.idle()
+      badge(0,true)
+    }
     let busy=false, pending=false, active=-1, left=0
     let drag:{x:number;y:number;left:number;pan:number;origin:number;seek:boolean;moving:boolean} | undefined
     let detached=false, revision=-1, animation=0
@@ -80,16 +100,21 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       else left=target
       headX=ms<left || ms>left+span ? -Infinity : clamp(keyboard+(ms-left)*scale,keyboard,view.width-2)+1
       if(blocked && Math.abs(headX-releaseX)>14) blocked=false
+      sent=engine.playing?performance.now():0
       if (worker) {
         busy=true
-        worker.postMessage({ms,left,held})
+        worker.postMessage({ms,left,held,audition})
       } else if (ctx) {
-        render(ctx,data,view,{ms,left,held})
+        render(ctx,data,view,{ms,left,held,audition})
         drawn()
       }
     }
     function drawn() {
       busy=false
+      if(sent && engine.playing) {
+        budget.drawn(performance.now()-sent)
+        frames++
+      }
       if (pending) { pending=false; paint() }
     }
     function fallback() {
@@ -120,17 +145,35 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       paint()
     }
     const observer=new ResizeObserver(()=>configure.current({
-      width:box.clientWidth,height:box.clientHeight,dpr:devicePixelRatio
+      width:box.clientWidth,height:box.clientHeight,dpr:budget.dpr(devicePixelRatio)
     }))
     observer.observe(box)
     // A monitor change can update devicePixelRatio without changing the CSS box.
     function monitor() {
-      if(view.dpr!==devicePixelRatio) configure.current({dpr:devicePixelRatio})
+      const dpr=budget.dpr(devicePixelRatio)
+      if(view.dpr!==dpr) configure.current({dpr})
     }
     window.addEventListener('resize',monitor)
-    const resync=()=>{resumed=true}
+    const resync=()=>{resumed=true;idle.current()}
     document.addEventListener('visibilitychange',resync,true)
-    const unsubscribe=clock.onFrame(paint)
+    const unsubscribe=clock.onFrame(()=>{
+      if(!engine.playing) {paint();return}
+      const now=clock.timestamp
+      if(!start) start=now
+      const level=budget.level
+      const draw=budget.frame(now,recognizing.current,busy)
+      if(now-start>=1000) {
+        badge(1000*frames/(now-start))
+        frames=0
+        start=now
+      }
+      if(level!==budget.level) {
+        view.dpr=budget.dpr(devicePixelRatio)
+        view.reduced=budget.level>0
+        worker?.postMessage({view})
+      }
+      if(draw) paint()
+    })
     const pan=(value:number)=>configure.current({pan:clamp(value, -((data.high+data.low)/2),127-(data.high+data.low)/2)})
     function wheel(e:WheelEvent) {
       if(e.defaultPrevented) return
@@ -168,7 +211,20 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       wasPlayingBeforeHold=false
       paint()
     }
+    function keyAt(e:PointerEvent) {
+      const rect=box.getBoundingClientRect()
+      const pitch=pianoPitch(e.clientX-rect.left,e.clientY-rect.top,data,view)
+      if(pitch===audition) return
+      audition=pitch
+      if(pitch!==undefined) void engine.preview(pitch,true).catch(error=>onError('Không thể nghe thử · '+String(error)))
+      paint()
+    }
     function leave() {
+      if(playingKeys) {
+        playingKeys=false
+        audition=undefined
+        paint()
+      }
       if(drag) return
       blocked=false
       release()
@@ -183,16 +239,23 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       else leave()
       box.setPointerCapture(e.pointerId)
       returning=undefined
+      if(e.clientX-rect.left<keyboard && e.clientY-rect.top>=ruler) {
+        playingKeys=true
+        keyAt(e)
+        return
+      }
       drag={x:e.clientX,y:e.clientY,left,pan:view.pan,origin:rect.left,seek,moving:false}
       if(seek && !head) move(e)
     }
     function move(e:PointerEvent) {
       if(!e.isPrimary) return
+      if(playingKeys) {keyAt(e);return}
       if(!drag) {
         const head=onHead(e.offsetX,e.offsetY)
         if(!head) leave()
         else if(e.pointerType==='mouse' && !e.buttons) hold()
-        box.style.cursor=head || (e.offsetY<ruler && e.offsetX>=keyboard)?'ew-resize':'grab'
+        box.style.cursor=e.offsetX<keyboard && e.offsetY>=ruler?'pointer':
+          head || (e.offsetY<ruler && e.offsetX>=keyboard)?'ew-resize':'grab'
         return
       }
       const {scale,row,span}=geometry(data,view)
@@ -210,6 +273,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       else paint()
     }
     function end(e:PointerEvent) {
+      if(playingKeys && e.isPrimary) {leave();return}
       if(!drag || !e.isPrimary) return
       const rect=box.getBoundingClientRect()
       releaseX=e.clientX-rect.left
@@ -226,6 +290,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
     window.addEventListener('blur',leave)
     box.addEventListener('wheel',wheel,{passive:false})
     return ()=>{
+      idle.current()
       document.removeEventListener('visibilitychange',resync,true)
       window.removeEventListener('roll-follow',resume)
       cancelAnimationFrame(animation)
@@ -240,7 +305,11 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       box.removeEventListener('wheel',wheel)
       box.replaceChildren()
     }
-  },[clock,data,engine,marks])
+  },[clock,data,engine,marks,fps,onError])
+
+  useLayoutEffect(()=>{
+    if(!engine.playing) idle.current()
+  },[engine.playing,clock])
 
   useLayoutEffect(()=>{
     const hidden=score.tracks.map(t=>t.channel).filter(ch=>muted.has(ch) || (solo.size>0 && !solo.has(ch)))
@@ -259,7 +328,7 @@ export default function PianoRollCanvas({engine,clock,open}: {open:boolean;engin
       {zoomButtons('ngang',zoomX,horizontal)}
       {zoomButtons('dọc',zoomY,vertical)}
     </div>
-    <div className="rollCanvas" ref={host} data-tooltip aria-label="Kéo để xem · Tua trên thước ô nhịp · Cuộn để đổi cao độ"/>
+    <div className="rollCanvas" ref={host} data-tooltip aria-label="Bấm hoặc kéo phím để nghe thử · Kéo để xem · Tua trên thước ô nhịp · Cuộn để đổi cao độ"/>
     <button ref={followButton} hidden className="follow" onClick={()=>follow.current()}>Theo con trỏ</button>
   </section>
 }

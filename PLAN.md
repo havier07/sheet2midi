@@ -9,6 +9,7 @@
 - [x] **OPT-5.1 (Waiting For Love):** SVG có 12/12 mũi tên, một hàng gạch (cresc.) M75 và một tempo 120. Tách pedal M100/M102 và ranh giới ô. M176 đủ 8 tie, 0 slur. Xác nhận D3 phách 4.5 M174. Khóa cache opt5.1. [Nghiệm thu](tmp_out/opt5_1/comparison.json).
 - [x] **UI-3A (phần 1, 2, 5) · 02/01/2027** — Tông gốc MusicXML/MIDI, bánh xe 12 tông và ±12 bán cung. Đồng bộ Pause, giữ tâm zoom ảnh và khuông, thống nhất dropdown tối. Thư viện SQLite hỗ trợ đổi tên, chọn nhiều và dọn cache có xác nhận. Giữ API hủy v1 và WAV gốc. [Nghiệm thu](STATUS.md).
 - [x] **UI-3B (phần 3, 4) · 02/01/2027** — Nháp trong RAM, lưu thủ công, cảnh báo khi rời bài, khôi phục v0 và PATCH v2. HITL Studio Pro có bộ đếm phách, sửa từng nốt hợp âm, chuyển tay/bè, chọn nhiều, kéo cao độ, sửa lời tại khuông và bố cục theo dòng gốc. [Nghiệm thu](STATUS.md).
+- [x] **UI-3C · 02/01/2027** — Kéo thêm tệp, ETA theo bước và trang, Piano Roll tự điều chỉnh theo nhịp màn hình, phím đàn nghe thử, toàn màn hình và tốc độ theo thang logarit. [Nghiệm thu](STATUS.md).
 
 ## Track A — AI/ML Acceleration & Colab Training Forge (`v4.8`)
 - [ ] **M0:** Kiểm toán đồ thị ONNX của HOMR (KV-Cache / INT8) & chốt bảng 64 nhãn `s2m-symnet`.

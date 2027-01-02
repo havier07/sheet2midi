@@ -3,7 +3,9 @@ import { Filename } from './components/Filename'
 import { ScoreLibrary, type Saved } from './components/ScoreLibrary'
 import { AnimatedPopover, AnimatedModal } from './components/Motion'
 import { usePresence } from './components/usePresence'
-import SpeedPopover,{speedStep} from './components/SpeedPopover'
+import SpeedPopover from './components/SpeedPopover'
+import {speedStep} from './player/speed'
+import {FullscreenButton} from './components/FullscreenButton'
 import { apiBase } from './apiBase.ts'
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import HitlSplitEditor, { DraftGuard, type Guard } from './components/HitlSplitEditor'
@@ -11,7 +13,7 @@ import {ImportButton,ImportToast} from './components/ImportButton'
 import JobProgressPanel,{type ImportState} from "./components/JobProgressPanel"
 import { Sheet2MidiClient, type ExportFormat } from './sdk/sheet2midiClient'
 import { printScore } from './printScore'
-import { Pencil, ChevronDown, Download, FileMusic, LoaderCircle, Maximize,
+import { Pencil, ChevronDown, Download, FileMusic, LoaderCircle,
   Guitar, MicVocal, Minus, Pause, Piano, Play, Plus, Repeat2, SkipBack, SlidersHorizontal, Square, Volume2 } from 'lucide-react'
 import { AudioClockMaster } from './player/AudioClockMaster'
 import { SpessaEngine } from './player/SpessaEngine'
@@ -32,7 +34,7 @@ const pieces: Record<string,string> = {
 const shortcuts=[
   ['+ / −','Phóng to hoặc thu nhỏ khuông'],['Space','Phát hoặc tạm dừng'],['0 – 9','Tua đến 0 – 90%'],['← / →','Lùi hoặc tiến 5 giây'],
   ['Shift + ← / →','Ô nhịp trước hoặc sau'],['M','Tắt hoặc bật tiếng'],['↑ / ↓','Âm lượng ±10%'],
-  ['[ / ]','Giảm hoặc tăng tốc độ'],['P','Ẩn hoặc hiện Piano Roll'],['F','Theo con trỏ'],['?','Phím tắt']
+  ['[ / ]','Giảm hoặc tăng tốc độ'],['P','Ẩn hoặc hiện Piano Roll'],['F','Theo con trỏ'],['F11','Toàn màn hình'],['?','Phím tắt']
 ]
 const pad = (v: number) => String(v).padStart(2,'0')
 function timestamp(ms: number) {
@@ -145,12 +147,13 @@ function Library() {
         setLoaded({name:s?.filename??'',title:s?.title,key:loaded?.key??'',formats})
         setId(s?.job_id??'')
       }} key={id+revision} select={setId}
+        omr={progress?.phase==='running' && progress.event?.stage==='OMR_RECOGNITION'}
         openJob={pill} loaded={pieces[id]?undefined:loaded} openGp={()=>input.current?.click()}/>}
   </div></DraftGuard.Provider>
 }
 
-type LibraryProps={apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:React.ReactNode;loaded?:Loaded}
-function Player({id,select,openGp,openJob,loaded,apiKey,openSaved}:LibraryProps & {id:string}) {
+type LibraryProps={omr?:boolean;apiKey?:string;openSaved?:(s?:Saved,formats?:ExportFormat[])=>void;select?:(id:string)=>void;openGp?:()=>void;openJob?:React.ReactNode;loaded?:Loaded}
+function Player({id,select,openGp,openJob,loaded,apiKey,openSaved,omr}:LibraryProps & {id:string}) {
   const [score,setScore] = useState<Score>()
   const [error,setError] = useState('')
   useEffect(()=>{
@@ -166,10 +169,10 @@ function Player({id,select,openGp,openJob,loaded,apiKey,openSaved}:LibraryProps 
   },[id,select,loaded])
   if (error) return <><Status text={error}/>{select && <button onClick={()=>select('study')}>Về thư viện</button>}</>
   if (!score || score.id!==id) return <Status loading text="Đang mở bản nhạc…"/>
-  return <Studio score={score} apiKey={apiKey} openSaved={openSaved} select={select} openGp={openGp} openJob={openJob} loaded={loaded}/>
+  return <Studio omr={omr} score={score} apiKey={apiKey} openSaved={openSaved} select={select} openGp={openGp} openJob={openJob} loaded={loaded}/>
 }
 
-function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}:LibraryProps & {score:Score}) {
+function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved,omr}:LibraryProps & {score:Score}) {
   const guard=useContext(DraftGuard)
   const [score,setScore]=useState(initial)
   const [editing,setEditing]=useState(false)
@@ -186,7 +189,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
   const [hover,preview]=useState<{x:number;text:string}>()
   const tip=usePresence(hover)
   useEffect(()=>()=>clearTimeout(hudTimer.current),[])
-  const [,refresh] = useState(0)
+  const [transport,refresh] = useState(0)
   const engine = useMemo(()=>new SpessaEngine(initial,()=>refresh(n=>n+1),localFont,loaded?.ctx),[initial])
   const clock = useMemo(()=>new AudioClockMaster(score.sync,score.tracks),[score])
   const [zoom,setZoom] = useDimension('zoom',100,60,160)
@@ -217,17 +220,11 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
   const {duration} = score.timing
 
   useEffect(()=>{
-    let start = performance.now(), frames = 0, last = 0
+    let last = 0
     localFont.load(score.tracks.map(t=>t.program)).catch(e=>setError(String(e))).finally(()=>setFont(false))
     engine.clockTime=()=>clock.time
     const stop = clock.run(engine.read,(time,now)=>{
-      frames++
-      if (now-start >= 1000) {
-        if (fps.current) fps.current.textContent = Math.round(1000*frames/(now-start))+' FPS'
-        frames = 0
-        start = now
-      }
-      if (now-last<32) return
+      if (engine.playing && now-last<32) return
       last = now
       const t = engine.counting ? time : clamp(time,0,duration)
       const label = timestamp(t)
@@ -250,6 +247,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
     })
     return ()=>{engine.clockTime=undefined;stop()}
   },[engine,clock,score,duration])
+  useEffect(()=>clock.wake(),[clock,transport])
 
   useEffect(()=>()=>engine.destroy(),[engine])
 
@@ -408,13 +406,17 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
         }}><Pencil/><span>Sửa</span></button>}
       <div className="zoom">
         <button data-tooltip aria-label="Thu nhỏ" disabled={zoom<=60} onClick={()=>setZoom(z=>Math.max(60,z-10))}><Minus/></button>
-        <button data-tooltip aria-label="Khôi phục 100%" onClick={()=>setZoom(100)}>{zoom}%</button>
+        <button data-tooltip="Vừa chiều rộng / Đặt lại 100%" aria-label="Khôi phục 100%" onClick={()=>setZoom(100)}>{zoom}%</button>
         <button data-tooltip aria-label="Phóng to" disabled={zoom>=160} onClick={()=>setZoom(z=>Math.min(160,z+10))}><Plus/></button>
-        <button data-tooltip aria-label="Vừa chiều rộng" onClick={()=>setZoom(100)}><Maximize/></button>
+        <FullscreenButton hint={text=>{
+          clearTimeout(hudTimer.current)
+          feedback(text)
+          hudTimer.current=window.setTimeout(()=>feedback(''),3000)
+        }}/>
       </div>
       <div className="right">
         <span className="pagesLabel">Trang {pages}</span>
-        <span className="fps" ref={fps}>— FPS</span>
+        <span className="fps" ref={fps} data-tooltip="Nhàn rỗi">0 FPS</span>
         <button className="download" data-tooltip aria-label="Tải về" aria-expanded={panel==='export'} onClick={()=>menu('export')}>
           <Download/><span>Tải về</span><ChevronDown size={14}/>
         </button>
@@ -470,7 +472,7 @@ function Studio({score:initial,select,openGp,openJob,loaded,apiKey='',openSaved}
       <button className="fold" data-tooltip aria-label={roll?'Ẩn Piano Roll':'Hiện Piano Roll'} aria-expanded={roll}
         onClick={()=>showRoll(!roll)}><ChevronDown/></button>
       {rollPresence.content && <div className="rollSlide" {...rollPresence.props}>
-        <div><PianoRollCanvas engine={engine} clock={clock} open={roll}/></div>
+        <div><PianoRollCanvas engine={engine} clock={clock} open={roll} omr={omr} fps={fps} onError={setError}/></div>
       </div>}
     </div>}
     {hudPresence.content && <AnimatedPopover className="hud" role="status" {...hudPresence.props}>

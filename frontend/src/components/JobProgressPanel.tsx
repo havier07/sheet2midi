@@ -1,3 +1,4 @@
+import { timing, rememberSpeed, type TimingSnapshot } from '../utils/jobTiming'
 import { Filename } from './Filename'
 import { cacheCheck, importPreflight, type ImportConfig, type Preflight } from '../utils/importPreflight'
 import { AnimatedModal } from './Motion'
@@ -10,7 +11,7 @@ import { JobRequestError, Sheet2MidiClient, type Progress, type JobDiagnostic,
 const steps=['Nhập tệp','Sơ xử lý','Nhận dạng','Ghép lời','Kiểm tra','Biên dịch','Hoàn tất']
 const stages=['INGESTION','PREPROCESSING','OMR_RECOGNITION','TEXT_AND_MERGE','SANITIZATION','COMPILATION']
 
-export type ImportState={phase:'running'|'failed'|'done';event?:Progress;message?:string}
+export type ImportState={phase:'running'|'failed'|'done';event?:Progress;estimate?:TimingSnapshot;message?:string}
 
 type Props={
   visible:boolean
@@ -31,50 +32,41 @@ export function duration(seconds:number) {
 
 const estimateTime=(s:number)=>'khoảng '+duration(s)
 
-function badge(row:StageEstimate,delta:number) {
-  const spent=row.elapsed_seconds+(row.status==='running'?delta:0)
-  if(row.status==='pending') return estimateTime(row.estimated_seconds)
+function badge(row:StageEstimate,estimate:TimingSnapshot) {
+  const spent=row.elapsed_seconds+(row.status==='running'?estimate.delta:0)
+  const budget=row.estimated_seconds*estimate.scaleRatio
+  if(row.status==='pending') return estimateTime(budget)
   if(row.status==='running') {
-    const left=row.estimated_seconds-spent
-    return 'Đã '+duration(spent)+(left>0?' · Còn '+estimateTime(left):' · đang hoàn tất...')
+    const overtime=spent-row.estimated_seconds
+    const detail=overtime>0?'vượt dự kiến +'+duration(overtime):'Còn '+estimateTime(Math.max(1,budget-spent))
+    return 'Đã '+duration(spent)+' · '+detail
   }
   return duration(spent)
 }
 
-function Timing({event}:{event:Progress}) {
-  const [now,setNow]=useState(Date.now)
+function Timing({event,estimate}:{event:Progress;estimate:TimingSnapshot}) {
   const list=useRef<HTMLDivElement>(null)
   const running=event.status==='running'
   const rows=event.stage_estimates??[]
   const active=rows.findIndex(r=>r.status==='running')
-  useEffect(()=>{
-    if(!running) return
-    setNow(Date.now())
-    const id=window.setInterval(()=>setNow(Date.now()),500)
-    return ()=>clearInterval(id)
-  },[running,event.seq_id])
   useEffect(()=>{
     const box=list.current
     const item=box?.children[active] as HTMLElement|undefined
     if(box && item) box.scrollTop=item.offsetTop-box.clientHeight/2+item.offsetHeight/2
   },[active])
   if(!rows.length) return null
-  const delta=running && event.created_at ? Math.max(0,(now-Date.parse(event.created_at))/1000) : 0
-  const left=(event.eta_seconds??0)-delta
-  const elapsed=(event.elapsed_seconds??0)+delta
-  const late=elapsed>=(event.total_estimated_seconds??Infinity) ||
-    (active>=0 && rows[active].elapsed_seconds+delta>=rows[active].estimated_seconds)
+  const {left,elapsed,finishing}=estimate
   return <section className="jobTiming" aria-label="Thời gian xử lý">
     <div className="jobTotals">
-      <span>Tổng dự kiến<strong>{estimateTime(event.total_estimated_seconds??0)}</strong></span>
+      <span>Tổng dự kiến<strong>{estimateTime(elapsed+left)}</strong></span>
       <span>Đã chạy<strong>{duration(elapsed)}</strong></span>
-      <span>Còn lại<strong>{!running?'—':late || left<=0?'đang hoàn tất...':estimateTime(left)}</strong></span>
+      <span>Còn lại<strong>{!running?'—':finishing?'đang hoàn tất...':left>0?estimateTime(left):'Đang ước tính…'}</strong></span>
     </div>
     <div ref={list} className="jobPhases">{rows.map((row,i)=>
       <div key={i} data-status={row.status}>
         <span>{row.label}</span>
         <span className="timeBadge" data-tooltip aria-label={row.status==='running'?'Dự kiến '+duration(row.estimated_seconds):undefined}>
-          {badge(row,delta)}
+          {badge(row,estimate)}
         </span>
       </div>)}</div>
   </section>
@@ -98,6 +90,17 @@ function Diagnostic({detail}:{detail:JobDiagnostic}) {
 }
 
 export default function JobProgressPanel({visible,minimize,report,motion,initial,apiKey,close,ready}:Props) {
+  const dragDepth=useRef(0)
+  const [dragging,setDragging]=useState(false)
+  const [estimate,setEstimate]=useState<TimingSnapshot>()
+  function resetDrag() {
+    dragDepth.current=0
+    setDragging(false)
+  }
+  useEffect(()=>{
+    window.addEventListener('blur',resetDrag)
+    return ()=>window.removeEventListener('blur',resetDrag)
+  },[])
   const [files,setFiles]=useState(initial)
   const [key,setKey]=useState(apiKey)
   const [busy,setBusy]=useState(false)
@@ -154,9 +157,9 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
     if(busy) minimize()
     else close()
   }
-  function choose(list:FileList|null) {
+  function choose(list:FileList|null,append=false) {
     if(list?.length && !busy) {
-      setRange('');setFiles(Array.from(list));setError('');setDiagnostic(undefined);setLog([]);setCache(false)
+      setRange('');setFiles(append?[...files,...Array.from(list)]:Array.from(list));setError('');setDiagnostic(undefined);setLog([]);setCache(false)
     }
   }
   function move(from:number,to:number) {
@@ -168,6 +171,8 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
   async function start() {
     if(!result || result.blockingErrors.length || busy) return
     cleanup.current()
+    resetDrag()
+    setEstimate(undefined)
     report({phase:'running'})
     setBusy(true);setError('');setDiagnostic(undefined);setLog([]);setCache(false);setJob('')
     const client=new Sheet2MidiClient(apiBase,key)
@@ -175,9 +180,11 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
     let ctx:AudioContext|undefined
     let stop=()=>{}
     let timer:number|undefined
+    let ticker:number|undefined
+    let ratio:number|undefined
     cleanup.current=()=>{
       if(controller.signal.aborted) return
-      controller.abort();stop();clearTimeout(timer)
+      controller.abort();stop();clearTimeout(timer);clearInterval(ticker)
       if(ctx && ctx.state!=='closed') void ctx.close()
       ctx=undefined
     }
@@ -209,12 +216,26 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
         const event=queue.shift()
         timer=undefined
         if(!event) return
-        report({phase:'running',event})
+        clearInterval(ticker)
+        let last=0
+        const update=()=>{
+          const now=Date.now()
+          const estimate=timing(event,now,ratio,now-last>=5000)
+          if(now-last>=5000) {
+            ratio=estimate.scaleRatio
+            last=now
+          }
+          setEstimate(estimate)
+          report({phase:'running',event,estimate})
+        }
+        update()
+        if(event.status==='running') ticker=window.setInterval(update,1000)
         setLog(prev=>prev.at(-1)?.message===event.message && prev.at(-1)?.stage===event.stage
           ? [...prev.slice(0,-1),event] : [...prev,event])
         if(event.status==='failed' || event.status==='cancelled') {
           fail(event.error?new JobRequestError(event.error):new Error('Đã hủy tác vụ.'))
         } else if(event.status==='completed' || event.status==='completed_with_warnings') {
+          if(!info.cache_hit) rememberSpeed(event,result!.pdf?'pdf':'image')
           setJob('')
           timer=window.setTimeout(()=>{
             const audio=ctx
@@ -235,16 +256,26 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
   return <AnimatedModal {...motion} className="jobPanel" aria-label="Nhập bản nhạc"
     onCancel={e=>{e.preventDefault();dismiss()}}
     onClick={e=>{if(e.target===e.currentTarget) dismiss()}}
+    onDragEnter={e=>{
+      if(busy || !e.dataTransfer.types.includes('Files')) return
+      e.preventDefault()
+      if(++dragDepth.current===1) setDragging(true)
+    }}
+    onDragLeave={()=>{
+      if(dragDepth.current && --dragDepth.current===0) setDragging(false)
+    }}
+    onDragEnd={resetDrag}
     onDragOver={e=>{e.preventDefault();e.stopPropagation()}}
-    onDrop={e=>{e.preventDefault();e.stopPropagation();choose(e.dataTransfer.files)}}>
+    onDrop={e=>{e.preventDefault();e.stopPropagation();resetDrag();if(e.dataTransfer.types.includes('Files')) choose(e.dataTransfer.files,true)}}>
     <div className="row"><h2>Nhập bản nhạc</h2>
       <button data-tooltip aria-label="Đóng" onClick={dismiss}><X/></button></div>
     <input hidden multiple type="file" ref={input} onChange={e=>{choose(e.target.files);e.target.value=''}}/>
-    {!busy && <button className="fileZone" onClick={()=>input.current?.click()}>
-      <FileUp/>Chọn hoặc thả một bản nhạc hay nhiều ảnh</button>}
+    {!busy && <button className="fileZone" data-ready={dragging} onClick={()=>input.current?.click()}>
+      <FileUp/>{dragging?'Thả tệp vào đây để thêm':'Chọn hoặc thả một bản nhạc hay nhiều ảnh'}</button>}
     {!!files.length && <ol>{files.map((file,i)=><li key={i} draggable={!busy}
       onDragStart={e=>e.dataTransfer.setData('text/page',String(i))}
       onDrop={e=>{
+        if(e.dataTransfer.types.includes('Files')) return
         const from=e.dataTransfer.getData('text/page')
         if(from!=='') {e.stopPropagation();e.preventDefault();move(+from,i)}
       }}>
@@ -269,7 +300,7 @@ export default function JobProgressPanel({visible,minimize,report,motion,initial
         <b className="jobPercent">{current?.progress??0}%</b></div>
       <div className="jobTrack"><div style={{transform:'scaleX('+((current?.progress??0)/100)+')'}}/></div>
       <div className="jobSteps">{steps.map((name,i)=><span key={name} aria-current={i<=step}>{name}</span>)}</div>
-      {current && !cache && <Timing event={current}/>}
+      {current && estimate && !cache && <Timing event={current} estimate={estimate}/>}
       {!current && busy && <p>{job?'Đang chờ lượt xử lý…':'Đang tải tệp…'}</p>}
       <div role="log" ref={history}>{log.map((e,i)=><div key={e.seq_id??i}>{e.progress}% · {e.message}</div>)}</div>
     </>}

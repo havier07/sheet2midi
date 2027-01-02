@@ -133,8 +133,8 @@ export class SpessaEngine {
   }
 
   // Keep auditions off the sequencer channels and out of the offline render.
-  async preview(pitch:number | {ms:number;endMs:number} | {pitch:number;start_ms:number;end_ms:number;velocity:number}[]) {
-    if(this.playing) this.pause()
+  async preview(pitch:number | {ms:number;endMs:number} | {pitch:number;start_ms:number;end_ms:number;velocity:number}[], alongside=false) {
+    if(this.playing && !alongside) this.pause()
     this.stopPreview()
     const request=this.auditionRequest
     await this.ready()

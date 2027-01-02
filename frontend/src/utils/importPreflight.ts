@@ -1,3 +1,5 @@
+import {historySeconds} from './jobTiming.ts'
+
 export interface ImportConfig {
   limits:{max_pages:number;max_images:number;max_upload_bytes:number;supported_extensions:string[]}
   eta:{symbolic:number;pdf:number;image:number}
@@ -142,8 +144,9 @@ export async function importPreflight(files:File[],config:ImportConfig|undefined
   }
   if(!config) warnings.push('Chưa tải được giới hạn và thời gian dự kiến từ máy chủ.')
   else if(!errors.length) {
+    const learned=historySeconds(result.pdf?'pdf':'image')
     const seconds=kinds[0]==='score'?config.eta.symbolic:
-      (result.pdf?config.eta.pdf:config.eta.image)*(result.selected??1)
+      (learned??(result.pdf?config.eta.pdf:config.eta.image))*(result.selected??1)
     result.eta=[Math.max(1,Math.floor(seconds*.65)),Math.max(2,Math.ceil(seconds*1.5))]
   }
   return result
